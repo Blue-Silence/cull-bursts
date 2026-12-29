@@ -5,7 +5,7 @@
 | [连拍分组](burst_list.py) | JPEG、最大相邻间隔、每组张数上限 | 可编辑的 `burst_list.txt` | 已实现生成与检查 |
 | [独立缩略图](get_burst_previews.py) | 修订后的清单、照片根目录、组号或全部组 | 每组一个 ZIP，内含独立 JPEG 和索引 | 已实现单组、分批和全部组 |
 | [本地区域处理](../ai_culling/regions.py) | 清单、原片和区域请求 | 内存中的原图像素及整体、重点蒙版 | 已实现 |
-| 锐度分析 | 本地像素窗口、两套蒙版和部位 ID | 整体、重点和分部位评分 | 算法待讨论 |
+| [锐度分析](score_sharpness.py) | 清单、原片和区域请求 | 整体、重点和分部位评分 JSON | 三项独立指标已实现，待盲测 |
 | 推荐导出 | 经复核的推荐 | 独立的 `selection_list.txt` | 待开发 |
 | [标框抽查](get_region_previews.py) | 清单、照片根目录和区域请求 | 带 G、K 标记的 JPEG 预览及索引 | 按需调用 |
 | [原始像素抽查](get_burst_crops.py) | 清单、照片根目录和区域请求 | 每帧一张 RGBA PNG 和区域索引，打包为 ZIP | 按需调用 |
@@ -20,4 +20,5 @@
 - [`get_burst_previews`](../ai_culling/previews.py) 按需逐张返回预览字节和元数据，可供后续接口直接使用。命令行打包调用同一实现。详见[预览说明](../docs/burst-previews.md)。
 - [`get_burst_crops`](../ai_culling/crops.py) 从转正后的原片提取矩形并集。调用者可直接读取 PNG 字节和各区域坐标。详见[裁切说明](../docs/burst-crops.md)。
 - 正常分析直接调用 [`get_region_frames`](../ai_culling/regions.py)，按需用 [`get_region_previews`](../ai_culling/region_previews.py) 检查标框。详见[整体和重点区域](../docs/regions.md)。
-- 用 `python -m unittest discover -v` 运行[分组](../tests/test_bursts.py)、[预览](../tests/test_previews.py)、[裁切](../tests/test_crops.py)和[区域](../tests/test_regions.py)测试。
+- [本地评分](../ai_culling/sharpness.py)提供 `score_burst`，只返回结构化结果。详见[计算和验证](../docs/sharpness.md)。
+- 用 `python -m unittest discover -v` 运行[分组](../tests/test_bursts.py)、[预览](../tests/test_previews.py)、[裁切](../tests/test_crops.py)、[区域](../tests/test_regions.py)和[锐度](../tests/test_sharpness.py)测试。

@@ -29,6 +29,8 @@ previews/
 *_crops/
 crop_request*.json
 region_request*.json
+*_scores/
+sharpness*.json
 region_check*.zip
 !examples/*.example.json
 burst_*.zip

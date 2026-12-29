@@ -52,7 +52,7 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 
 缺少整体框时，`has_general` 为假，`key_outside_general_pixels` 为 `None`，整体蒙版仍覆盖请求的全部像素供裁切。缺少重点框时，`has_key` 为假，重点蒙版全零。后续评分应利用这两个标志把缺失项标为不可用，避免将缺失记成零分或给出重复的两项评分。
 
-当前提供区域和像素数据，锐度评分规则待定。后续可先在未遮挡的 RGB 窗口上计算局部指标，再按蒙版汇总，避免人为制造边缘。
+[本地锐度工具](sharpness.md)在未遮挡的窗口上计算局部指标，再按蒙版汇总，避免人为制造边缘。调用方可以将同一份 JSON 直接交给 `tools.score_sharpness`。
 
 ## 按需抽查
 

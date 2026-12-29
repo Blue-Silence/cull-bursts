@@ -51,13 +51,23 @@ $photos = '..\sample'
 
 清单改过后可将需要复核的组导出到新 ZIP。预览用于核对主体和定位，检查锐度时仍需读取全分辨率原片。详见[预览参数与索引格式](docs/burst-previews.md)。
 
+## 第三个工具 · 多矩形原图裁切
+
+在[请求文件](examples/crop_request.example.json)中逐帧指定一个或多个矩形。工具从全分辨率 JPEG 读取这些区域，在一张透明 PNG 中保留各部位的原始像素和相对位置。每帧一张 PNG，按组写入 ZIP。可使用预览图边界、归一化中心加原图像素尺寸，或直接指定原图边界。
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.get_burst_crops ..\sample --request .\examples\crop_request.example.json -o ..\sample_crops\example.zip
+```
+
+把相同部位在不同帧中的 `region_id` 设为相同值。索引会保存每个区域的原图坐标和裁切图内坐标。详见[标框方法与输出说明](docs/burst-crops.md)。
+
 ## 开发路线
 
 第一阶段直接使用全分辨率 JPEG。按快门间隔和张数切分连拍，查看缩略图检查主体，再在各帧对应的区域比较原始像素和局部锐度。推荐结果单独保存。
 
 第二阶段接入 RAW → JPEG，复用第一阶段的选片工具。Lightroom Classic 导出、MCP 调用和结果回写方式待讨论。
 
-已完成连拍分组、手改清单检查和独立缩略图打包。下一个计划是按指定区域裁切全分辨率原片。
+已完成连拍分组、手改清单检查、独立缩略图打包和原图多矩形裁切。下一个计划是分区域分析锐度。
 
 ## 测试
 

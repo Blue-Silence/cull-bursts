@@ -1,0 +1,9 @@
+{
+  "burst_id": 1,
+  "regions": [
+    {"frame_id": 1, "region_id": "cockpit", "center": [0.32, 0.48], "size": [800, 480]},
+    {"frame_id": 1, "region_id": "number", "center": [0.38, 0.59], "size": [520, 400]},
+    {"frame_id": 2, "region_id": "cockpit", "center": [0.35, 0.46], "size": [800, 480]},
+    {"frame_id": 2, "region_id": "number", "center": [0.41, 0.57], "size": [520, 400]}
+  ]
+}

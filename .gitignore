@@ -26,6 +26,9 @@ selection_list*.txt
 photos/
 previews/
 *_previews/
+*_crops/
+crop_request*.json
+!examples/*.example.json
 burst_*.zip
 outputs/
 .cache/

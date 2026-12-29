@@ -1,16 +1,13 @@
 """Independent, upright JPEG previews in the exact order of an edited list."""
 
 import io
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from shutil import copyfileobj
-from tempfile import SpooledTemporaryFile
-from zipfile import ZIP_STORED, ZipFile
 
 from PIL import Image, ImageOps
 
+from .archives import write_image_zip
 from .manifest import Bursts
 
 DEFAULT_MAX_SIDE = 1536
@@ -103,33 +100,15 @@ def write_preview_zip(
     count: int | None = None,
 ) -> int:
     """Build the complete archive before creating the output. Return its frame count."""
-    if destination.suffix.lower() != ".zip":
-        raise ValueError("单组输出文件须使用 .zip 扩展名")
-    if destination.exists():
-        raise FileExistsError(f"{destination} 已存在，请用 -o 指定新路径")
-
-    frames = []
+    if not 1 <= burst_id <= len(groups):
+        raise ValueError(f"清单共 {len(groups)} 组，找不到第 {burst_id} 组")
     previews = get_burst_previews(
         root, groups, burst_id, max_side=max_side, start=start, count=count
     )
-    with SpooledTemporaryFile(max_size=16 * 1024 * 1024) as buffer:
-        with ZipFile(buffer, "w", compression=ZIP_STORED) as archive:
-            for preview in previews:
-                archive.writestr(preview.filename, preview.jpeg)
-                frames.append(preview.metadata())
-            manifest = {
-                "burst_id": burst_id,
-                "burst_size": len(groups[burst_id - 1]),
-                "max_side": max_side,
-                "start": start,
-                "count": len(frames),
-                "frames": frames,
-            }
-            archive.writestr(
-                "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
-            )
-        buffer.seek(0)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with destination.open("xb") as output:
-            copyfileobj(buffer, output)
-    return len(frames)
+    header = {
+        "burst_id": burst_id,
+        "burst_size": len(groups[burst_id - 1]),
+        "max_side": max_side,
+        "start": start,
+    }
+    return write_image_zip(destination, header, ((p.filename, p.jpeg, p.metadata()) for p in previews))

@@ -5,7 +5,7 @@
 在仓库根目录使用[已安装依赖的 Python](../README.md)。下面演示把清单保存在照片目录以外。
 
 ```powershell
-$photos = 'D:\AICulling\JPEG'
+$photos = '..\sample'
 $list = 'D:\AICulling\burst_list_v2.txt'
 .\.venv\Scripts\python.exe -m tools.burst_list generate $photos --max-interval 0.5 --max-frames 20 -r -o $list
 .\.venv\Scripts\python.exe -m tools.burst_list check $photos --list $list

@@ -15,10 +15,10 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-将下例中的目录换成实际 JPEG 目录。两个参数都要指定。这里用相邻快门最多相隔 0.5 秒、每组最多 20 张示范。
+本地实拍样本放在仓库旁的 `sample` 目录。使用其他照片时修改 `$photos`。两个分组参数都要指定。这里用相邻快门最多相隔 0.5 秒、每组最多 20 张示范。
 
 ```powershell
-$photos = 'D:\AICulling\JPEG'
+$photos = '..\sample'
 .\.venv\Scripts\python.exe -m tools.burst_list generate $photos --max-interval 0.5 --max-frames 20
 ```
 

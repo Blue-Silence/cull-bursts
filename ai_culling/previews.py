@@ -41,7 +41,11 @@ class Preview:
         }
 
 
-def _render(root: Path, name: str, index: int, max_side: int) -> Preview:
+def load_preview(root: Path, name: str, max_side: int) -> tuple[Image.Image, tuple[int, int], int]:
+    """Decode once at preview scale. The caller may draw overlays before encoding."""
+    if max_side < 1:
+        raise ValueError("长边必须为正整数")
+    root = root.resolve(strict=True)
     source = (root / name).resolve(strict=True)
     if not source.is_relative_to(root):
         raise ValueError(f"{name} 指向照片根目录之外")
@@ -56,9 +60,17 @@ def _render(root: Path, name: str, index: int, max_side: int) -> Preview:
             upright = upright.convert("RGB")
         # Keep color management, but don't forward EXIF, XMP, GPS or comments.
         upright.info.clear()
-        data = io.BytesIO()
-        upright.save(data, "JPEG", quality=90, subsampling=0, icc_profile=profile)
-        return Preview(index, name, original_size, orientation, upright.size, data.getvalue())
+        if profile:
+            upright.info["icc_profile"] = profile
+        return upright, original_size, orientation
+
+
+def encode_preview(
+    image: Image.Image, name: str, index: int, original_size: tuple[int, int], orientation: int
+) -> Preview:
+    data = io.BytesIO()
+    image.save(data, "JPEG", quality=90, subsampling=0, icc_profile=image.info.get("icc_profile"))
+    return Preview(index, name, original_size, orientation, image.size, data.getvalue())
 
 
 def get_burst_previews(
@@ -84,7 +96,8 @@ def get_burst_previews(
     for index in range(start, stop + 1):
         name = group[index - 1]
         try:
-            yield _render(root, name, index, max_side)
+            image, original_size, orientation = load_preview(root, name, max_side)
+            yield encode_preview(image, name, index, original_size, orientation)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
             raise ValueError(f"第 {burst_id} 组第 {index} 张 {name}：{error}") from error
 

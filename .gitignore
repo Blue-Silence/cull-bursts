@@ -28,6 +28,8 @@ previews/
 *_previews/
 *_crops/
 crop_request*.json
+region_request*.json
+region_check*.zip
 !examples/*.example.json
 burst_*.zip
 outputs/

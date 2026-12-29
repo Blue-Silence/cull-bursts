@@ -1,5 +1,7 @@
 # 多矩形原图裁切
 
+仅在需要抽查像素细节时调用此工具。本地分析使用[共享区域模块](regions.md)，可直接处理 RGB 窗口和蒙版。只核对定位时使用 `get_region_previews`。
+
 从[独立预览](burst-previews.md)选定几个部位后，给每帧分别标框。工具按[当前清单](burst-list.md)查找原始 JPEG，把同一帧内的矩形合并成二值蒙版，再取能容纳这些矩形的最小外接矩形。每帧输出一张原尺寸 RGBA PNG。保留的部位与原片一一对应，空白处透明，不移动区域、不缩放、不做锐化。
 
 ## 快速使用
@@ -48,6 +50,7 @@
 - `burst_id` 和 `frame_id` 从 1 开始。对应预览索引中的 `burst_id` 和每帧的 `index`，分批预览时沿用原序号。
 - `regions` 至少有一项。每个矩形都要给出 `frame_id` 和字符串 `region_id`。同一帧内各区域 ID 唯一。不同帧可重复使用同一个 ID 标记相同部位，位置和大小可以变化。
 - `source` 可省略。建议直接复制预览索引中的 `source`，使用正斜线分隔子目录。实际文件始终从清单中读取。
+- `region_type` 可选 `general` 或 `key`，省略时按 `general` 处理。抽查 PNG 保留本次请求中所有框的并集，并在索引中记录各框的类型。
 - 未标框的帧不输出。工具不猜测目标位置，也不自动跟踪。
 
 ## 如何标框
@@ -74,7 +77,7 @@ ZIP 里有按组内序号命名的 PNG 和一份 `manifest.json`。例如第 13 
 | `frames[].index`、`source`、`crop` | 组内序号、原片相对路径、ZIP 内 PNG 文件名 |
 | `original_size`、`orientation`、`oriented_size` | 原始像素尺寸、EXIF 方向、转正后的像素尺寸 |
 | `crop_box`、`crop_size` | 整张 PNG 在转正原片中的四条边界和输出尺寸 |
-| `regions[].region_id`、`input` | 部位标识和用户给定的几何参数 |
+| `regions[].region_id`、`region_type`、`input` | 部位标识、类型和用户给定的几何参数 |
 | `source_box`、`local_box` | 该区域的实际原片边界、在本次 PNG 内的边界 |
 | `clipped` | 是否因越界截短 |
 

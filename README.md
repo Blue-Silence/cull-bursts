@@ -51,7 +51,21 @@ $photos = '..\sample'
 
 清单改过后可将需要复核的组导出到新 ZIP。预览用于核对主体和定位，检查锐度时仍需读取全分辨率原片。详见[预览参数与索引格式](docs/burst-previews.md)。
 
-## 第三个工具 · 多矩形原图裁切
+## 指定整体区域和重点区域
+
+在[区域请求](examples/region_request.example.json)中，用 `region_type` 区分覆盖主体的 `general` 和需要重点比较的 `key`。同一帧可指定多个整体框和重点框。重点部位也参与整体统计，各自蒙版中的重叠像素只计一次。
+
+本地模块直接读取全分辨率 JPEG，逐帧提供原始像素和两张蒙版，正常计算无需生成或传输裁切图。详见[区域定义与本地接口](docs/regions.md)。
+
+### 可选抽查 · 标框位置
+
+查看标有蓝色整体框和橙色重点框的缩略图。该步骤不生成原始像素裁切。
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request .\examples\region_request.example.json -o ..\region_check.zip
+```
+
+### 可选抽查 · 原始像素
 
 在[请求文件](examples/crop_request.example.json)中逐帧指定一个或多个矩形。工具从全分辨率 JPEG 读取这些区域，在一张透明 PNG 中保留各部位的原始像素和相对位置。每帧一张 PNG，按组写入 ZIP。可使用预览图边界、归一化中心加原图像素尺寸，或直接指定原图边界。
 
@@ -67,7 +81,7 @@ $photos = '..\sample'
 
 第二阶段接入 RAW → JPEG，复用第一阶段的选片工具。Lightroom Classic 导出、MCP 调用和结果回写方式待讨论。
 
-已完成连拍分组、手改清单检查、独立缩略图打包和原图多矩形裁切。下一个计划是分区域分析锐度。
+已完成连拍分组、手改清单检查、独立预览、整体和重点蒙版，以及两种按需抽查工具。下一步讨论如何分别计算整体锐度、重点锐度和各重点部位的评分。
 
 ## 测试
 

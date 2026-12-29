@@ -1,0 +1,11 @@
+{
+  "burst_id": 1,
+  "regions": [
+    {"frame_id": 1, "region_id": "body", "region_type": "general", "preview_size": [1536, 1024], "box": [180, 230, 1210, 780]},
+    {"frame_id": 1, "region_id": "cockpit", "region_type": "key", "center": [0.32, 0.48], "size": [800, 480]},
+    {"frame_id": 1, "region_id": "number", "region_type": "key", "center": [0.38, 0.59], "size": [520, 400]},
+    {"frame_id": 2, "region_id": "body", "region_type": "general", "preview_size": [1536, 1024], "box": [212, 206, 1242, 756]},
+    {"frame_id": 2, "region_id": "cockpit", "region_type": "key", "center": [0.35, 0.46], "size": [800, 480]},
+    {"frame_id": 2, "region_id": "number", "region_type": "key", "center": [0.41, 0.57], "size": [520, 400]}
+  ]
+}

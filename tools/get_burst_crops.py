@@ -1,12 +1,12 @@
 """Crop multiple regions per frame from the original JPEGs in a burst."""
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
 from ai_culling.crops import write_crop_zip
 from ai_culling.manifest import read_bursts
+from ai_culling.regions import read_region_request
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,12 +20,8 @@ def main(argv: list[str] | None = None) -> int:
         root = args.root.resolve(strict=True)
         if not root.is_dir():
             raise ValueError(f"照片根目录无效：{root}")
-        request = json.loads(args.request.read_text(encoding="utf-8-sig"))
-        if not isinstance(request, dict) or set(request) != {"burst_id", "regions"}:
-            raise ValueError("请求应为包含 burst_id 和 regions 的 JSON 对象")
+        request = read_region_request(args.request)
         burst_id = request["burst_id"]
-        if type(burst_id) is not int or burst_id < 1:
-            raise ValueError("burst_id 必须是正整数")
         groups = read_bursts(args.source or root / "burst_list.txt")
         default = root.parent / f"{root.name}_crops" / f"burst_{burst_id:04d}.zip"
         output = args.output or default

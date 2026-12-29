@@ -25,5 +25,7 @@ selection_list*.txt
 !examples/*.example.txt
 photos/
 previews/
+*_previews/
+burst_*.zip
 outputs/
 .cache/

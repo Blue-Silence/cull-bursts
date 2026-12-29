@@ -30,13 +30,34 @@ $photos = '..\sample'
 
 `check` 按修改后的顺序列出各组和缺失文件，不会重排或写入。再次运行 `generate` 会保护已有清单。要尝试另一套参数，用 `-o` 另存。详见[命令和异常处理](docs/burst-list.md)。
 
+## 第二个工具 · 打包独立缩略图
+
+工具按当前清单的顺序读取指定组。ZIP 中每张照片都是一幅独立的 JPEG，长边默认 1536 像素。文件名以组内序号开头，画面没有叠字。`manifest.json` 记录原片相对路径、组内序号、原图和预览尺寸以及 EXIF 方向。
+
+在仓库根目录运行。下面三条命令可以分别使用。
+
+```powershell
+$photos = '..\sample'
+
+# 第 1 组的完整预览
+.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --burst-id 1 -o ..\first.zip
+
+# 第 1 组的第 13、14 张，保留原序号
+.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --burst-id 1 --start 13 --count 2 --max-side 1536
+
+# 每组一个 ZIP，默认输出到 ..\sample_previews，已有目录时用 -o 指定新目录
+.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --all -o ..\sample_previews_v2
+```
+
+清单改过后可将需要复核的组导出到新 ZIP。预览用于核对主体和定位，检查锐度时仍需读取全分辨率原片。详见[预览参数与索引格式](docs/burst-previews.md)。
+
 ## 开发路线
 
 第一阶段直接使用全分辨率 JPEG。按快门间隔和张数切分连拍，查看缩略图检查主体，再在各帧对应的区域比较原始像素和局部锐度。推荐结果单独保存。
 
 第二阶段接入 RAW → JPEG，复用第一阶段的选片工具。Lightroom Classic 导出、MCP 调用和结果回写方式待讨论。
 
-已完成连拍分组和手改清单检查。下一个计划是按清单生成带编号的缩略图拼图。
+已完成连拍分组、手改清单检查和独立缩略图打包。下一个计划是按指定区域裁切全分辨率原片。
 
 ## 测试
 

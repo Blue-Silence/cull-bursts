@@ -93,7 +93,10 @@ def _score_frame(frame: RegionFrame) -> dict:
         unions["general"] = _Area(window, np.asarray(masks.general_mask))
     if masks.has_key:
         unions["key"] = _Area(window, np.asarray(masks.key_mask))
-    regions = [_Area(record["local_box"]) for record in masks.regions]
+    regions = []
+    for record in masks.regions:
+        detail = masks.detail_masks.get(record["region_id"])
+        regions.append(_Area(record["local_box"], None if detail is None else np.asarray(detail)))
     scores = _measure(gray, [*unions.values(), *regions])
     totals = dict(zip(unions, scores[:len(unions)], strict=True))
     details = scores[len(unions):]

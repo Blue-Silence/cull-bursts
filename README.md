@@ -53,7 +53,9 @@ $photos = '..\sample'
 
 ## 指定整体区域和重点区域
 
-在[区域请求](examples/region_request.example.json)中，用 `region_type` 区分覆盖主体的 `general` 和需要重点比较的 `key`。同一帧可指定多个整体框和重点框。重点部位也参与整体统计，各自蒙版中的重叠像素只计一次。
+在[区域请求](examples/region_request.example.json)中，用 `region_type` 区分覆盖主体的 `general` 和需要重点比较的 `key`。同一帧可混用矩形和多边形。重点部位也参与整体统计，各自蒙版中的重叠像素只计一次。
+
+[多边形示例](examples/polygon_request.example.json)用 `polygon` 圈出机身，用 `holes` 挖去尾桨开口，用 `union` 把起落架的多个形状合成一个部位。不同部位自动取并集。旧矩形请求可直接沿用。
 
 本地模块直接读取全分辨率 JPEG，逐帧提供原始像素和两张蒙版，正常计算无需生成或传输裁切图。详见[区域定义与本地接口](docs/regions.md)。
 
@@ -77,7 +79,7 @@ $photos = '..\sample'
 
 ### 可选抽查 · 原始像素
 
-在[请求文件](examples/crop_request.example.json)中逐帧指定一个或多个矩形。工具从全分辨率 JPEG 读取这些区域，在一张透明 PNG 中保留各部位的原始像素和相对位置。每帧一张 PNG，按组写入 ZIP。可使用预览图边界、归一化中心加原图像素尺寸，或直接指定原图边界。
+在[请求文件](examples/crop_request.example.json)中逐帧指定一个或多个区域。工具从全分辨率 JPEG 读取这些区域，在一张透明 PNG 中保留各部位的原始像素和相对位置。每帧一张 PNG，按组写入 ZIP。可在缩略图或原片坐标中给出矩形和多边形，也可按归一化中心和原图尺寸指定矩形。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.get_burst_crops ..\sample --request .\examples\crop_request.example.json -o ..\sample_crops\example.zip

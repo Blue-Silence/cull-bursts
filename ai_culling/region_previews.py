@@ -3,18 +3,33 @@
 from collections.abc import Iterator
 from pathlib import Path
 
+import cv2
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .archives import write_image_zip
 from .manifest import Bursts
 from .previews import DEFAULT_MAX_SIDE, Preview, encode_preview, load_preview
-from .regions import Size, group_regions, resolve_regions
+from .regions import Box, Size, group_regions, prepare_regions
 
 COLORS = {"general": "#47E5FF", "key": "#FFBD38"}
 
 
-def _annotate(image: Image.Image, oriented_size: Size, records: list[dict]) -> None:
-    """Project native boxes to the actual display size. Draw key boxes last."""
+def _outlines(mask: Image.Image, box: Box) -> list[list[tuple[int, int]]]:
+    """Show the resulting union, including holes and disconnected components."""
+    x0, y0, x1, y1 = box
+    small = mask.resize((x1 - x0, y1 - y0), Image.Resampling.BOX)
+    contours, _ = cv2.findContours(np.asarray(small), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    return [
+        [(x0 + x, y0 + y) for x, y in cv2.approxPolyDP(c, 0.6, True).reshape(-1, 2).tolist()]
+        for c in contours
+    ]
+
+
+def _annotate(
+    image: Image.Image, oriented_size: Size, records: list[dict], details: dict[str, Image.Image]
+) -> None:
+    """Project native regions to the actual display size. Draw key regions last."""
     w, h = image.size
     sw, sh = oriented_size
     draw = ImageDraw.Draw(image)
@@ -33,23 +48,44 @@ def _annotate(image: Image.Image, oriented_size: Size, records: list[dict]) -> N
         x1, y1 = max(x0 + 1, round(right * w / sw)), max(y0 + 1, round(bottom * h / sh))
         record.update(label=tag, preview_box=(x0, y0, x1, y1))
 
-        # ImageDraw includes the right and lower edges, whereas our boxes exclude them.
-        draw.rectangle((x0 - 1, y0 - 1, x1, y1), outline=dark, width=1)
-        draw.rectangle((x0, y0, x1 - 1, y1 - 1), outline=color, width=min(line, x1 - x0, y1 - y0))
         name = record["region_id"]
+        if name in details:
+            contours = _outlines(details[name], record["preview_box"])
+            record["preview_contours"] = contours
+            for points in contours:
+                closed = points + points[:1]
+                draw.line(closed, fill=dark, width=line + 2, joint="curve")
+                draw.line(closed, fill=color, width=line, joint="curve")
+        else:
+            # ImageDraw includes the right and lower edges, whereas our boxes exclude them.
+            draw.rectangle((x0 - 1, y0 - 1, x1, y1), outline=dark, width=1)
+            draw.rectangle((x0, y0, x1 - 1, y1 - 1), outline=color, width=min(line, x1 - x0, y1 - y0))
         label = f"{tag}  {name}" if name.isascii() and name.isprintable() and len(name) <= 22 else tag
         l, t, r, b = draw.textbbox((0, 0), label, font=font)
         tw, th = r - l + 12, b - t + 10
         if tw > w or th > h:
             continue
-        x = min(x0, w - tw)
-        y = max(0, y0 - th)
-        # Prefer the lower edge if the upper label would obscure another key detail.
-        if y1 + th <= h and (y0 < th or any(
-            x < right and x + tw > left and y < bottom and y + th > top
-            for left, top, right, bottom in occupied
-        )):
-            y = y1
+        # Anchor on the outline. A polygon's bounding-box corner can be far away.
+        paths = record.get("preview_contours")
+        if paths:
+            points = [point for path in paths for point in path]
+            top = min(points, key=lambda p: p[1])
+            bottom = max(points, key=lambda p: p[1])
+            candidates = [(top[0] - tw // 2, top[1] - th - line),
+                          (bottom[0] - tw // 2, bottom[1] + line + 1)]
+            if y0 > h // 2:
+                candidates.reverse()
+        else:
+            candidates = [(x0, y0 - th), (x0, y1)]
+        candidates.extend([(x1 + line, y0), (x0 - tw - line, y0)])
+        for x, y in candidates:
+            x = max(0, min(x, w - tw))
+            if 0 <= y <= h - th and not any(
+                x < r and x + tw > l and y < b and y + th > t for l, t, r, b in occupied
+            ):
+                break
+        else:
+            x, y = min(x0, w - tw), max(0, y0 - th)
         occupied.append((x, y, x + tw, y + th))
         if kind == "key":
             occupied.append((x0, y0, x1, y1))
@@ -65,8 +101,8 @@ def get_region_previews(
         try:
             image, size, orientation = load_preview(root, name, max_side)
             oriented = size[::-1] if orientation in (5, 6, 7, 8) else size
-            records = resolve_regions(requests, oriented)
-            _annotate(image, oriented, records)
+            records, details = prepare_regions(requests, oriented)
+            _annotate(image, oriented, records, details)
             preview = encode_preview(image, name, index, size, orientation)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
             raise ValueError(f"第 {burst_id} 组第 {index} 张 {name}：{error}") from error

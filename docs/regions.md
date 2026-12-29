@@ -1,6 +1,6 @@
 # 整体区域和重点区域
 
-同一帧中的多个矩形可以描述整个主体，也可以单独标出最关心的细节。例如用几个框覆盖飞机的机舱、机身和尾部，再为驾驶舱、机身编号和徽标分别指定重点框。矩形只近似主体范围，会包含部分背景。
+同一帧可以混用多个矩形和多边形。例如沿直升机外形圈出机身，单独标注起落架，再为驾驶舱、机身编号和徽标分别指定重点区域。所有选区都评价区域内部的像素，轮廓只定义参与统计的范围。
 
 ## 区域请求
 
@@ -20,11 +20,25 @@
 | --- | --- |
 | `frame_id` | 当前组内序号。只处理请求中的帧，按清单顺序读取 |
 | `source` | 可选的原片相对路径，与清单不符时停止 |
-| `region_id` | 单帧内唯一的部位标识。同一部位在不同帧沿用相同 ID，矩形位置可以改变 |
+| `region_id` | 单帧内唯一的部位标识。同一部位在不同帧沿用相同 ID，位置和形状可以改变 |
 | `region_type` | `general` 标记整体区域，`key` 标记重点区域。旧请求省略时默认为 `general` |
-| 几何参数 | 预览图上的 `box` 配合 `preview_size`、归一化 `center` 配合原图像素 `size`，或只给原片 `box` |
+| 几何参数 | `box`、`center` 配合 `size`、`polygon` 或 `union`，四选一 |
 
-几何参数沿用[矩形坐标规则](burst-crops.md#如何标框)。所有框都转换到按 EXIF 转正后的原片坐标。边界采用左闭右开、上闭下开。部分越界时截短，完全越界时报错。
+## 多边形和并集
+
+所有坐标都相对于按 EXIF 转正后的画面，左上角为原点。省略 `preview_size` 时输入原片坐标。使用缩略图标注时填写实际预览宽高。可直接运行[多边形请求示例](../examples/polygon_request.example.json)，其中的近似坐标对应本机首组第 14 帧。
+
+```powershell
+$req = '.\examples\polygon_request.example.json'
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $req -o ..\polygon_check.zip
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $req
+```
+
+- **多边形**用 `polygon` 按轮廓顺序列出至少三个不同的整数像素位置 `[x, y]`。可凹，顺逆时针均可，最后自动闭合，也允许末尾重复首点。重复顶点、自交、回折和退化轮廓会报错。部分越界按画幅裁剪，完全不可见的形状会报错。
+- **坐标**按原片和预览的宽高比分别缩放，顶点就近取整，半像素时向右下取整。OpenCV 填充包含边线像素。例如四角从 `[2, 2]` 到 `[5, 5]` 的轴对齐方形覆盖 4 × 4 像素，等价于半开矩形 `box: [2, 2, 6, 6]`。旧矩形沿用[原有规则](burst-crops.md#如何标框)。
+- **局部孔洞**用可选的 `holes` 列出一个或多个多边形顶点列表。仅从所属多边形扣除这些像素，孔洞边线也扣除。若另一个形状覆盖孔洞，重叠处仍由该形状选中。扣除后完全为空的多边形会报错。
+- **部位内部的并集**用同一条记录的 `union` 列出多个矩形或多边形。它们共用外层的 `region_id`、`region_type` 和可选的 `preview_size`，生成一份部位评分。内部只接受几何参数，不嵌套 `union`。使用 `center` 加 `size` 时不能指定 `preview_size`。
+- **多个部位的并集**直接在 `regions` 中分别列出。每个部位独立评分，整体和重点蒙版分别取并集。所有并集均与输入顺序无关，重叠处只计一次，分离部分也保留。
 
 ## 本地计算
 
@@ -45,8 +59,9 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 `get_region_frames` 逐帧在内存中返回 RGB 像素和两个同尺寸的二值蒙版，选中值为 255，其余为 0。无需生成 PNG、ZIP 或向 GPT 返回像素。已知转正后的尺寸时，也可以直接调用 `build_region_masks(regions, (width, height))`，其中 `regions` 只包含单帧的区域。
 
 - `frame.pixels` 为外接矩形内的真实像素，包含框间空隙。可用 `padding` 向四边多读若干原图像素，遇到画面边缘会截短。增加的像素只提供邻域上下文。
-- `general_mask` 覆盖所有整体框和重点框的并集。重点部位同时参与整体统计。
-- `key_mask` 只覆盖重点框的并集。两张蒙版分别对重叠像素去重。
+- `general_mask` 覆盖所有整体区域和重点区域的并集。重点部位同时参与整体统计。
+- `key_mask` 只覆盖重点区域的并集。两张蒙版分别对重叠像素去重。
+- `detail_masks[region_id]` 给出多边形或 `union` 在自己的最小外接矩形内的蒙版，与 `local_box` 切片严格对齐。普通矩形没有额外蒙版，整个切片有效。
 - `masks.bounds` 记录窗口在原片中的位置。`masks.regions` 保留每个区域的类型、ID、原始输入、原片边界 `source_box` 和当前窗口内边界 `local_box`，便于逐部位统计。
 - `key_outside_general_pixels` 记录重点框超出显式整体框并集的像素数。大于零时建议检查标注。超出的部分仍会加入整体蒙版。
 
@@ -63,7 +78,7 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 ```
 
 - 蓝色 G 为整体框，橙色 K 为重点框。框号按帧、按类型独立编号。以 `region_id` 跨帧对应同一部位。较长的名称或非 ASCII 名称在图上只显示编号，完整名称保存在索引中。
-- ZIP 内每帧一张 JPEG。`manifest.json` 记录标签、类型、区域 ID、原片边界和用于显示的 `preview_box`。调整 `--max-side` 只影响预览尺寸，默认长边上限为 1536 像素。
+- ZIP 内每帧一张 JPEG。`manifest.json` 记录标签、类型、区域 ID、原片外接矩形和用于显示的 `preview_box`。多边形和并集另有 `preview_contours`，由实际蒙版缩小后提取，显示分离区域及孔洞。复算使用 `input`，避免引入轮廓简化误差。调整 `--max-side` 只影响预览尺寸，默认长边上限为 1536 像素。
 - `--list` 指定其他清单。省略 `-o` 时写入照片根目录旁的 `<目录名>_region_previews` 目录。已有 ZIP 不会被覆盖。
 
 若要复核像素细节，显式调用 [get_burst_crops](burst-crops.md)。它使用同一份区域定义，只在导出 PNG 时将框外像素清空。只检查重点部位时，向裁切工具提交需要的重点框即可。

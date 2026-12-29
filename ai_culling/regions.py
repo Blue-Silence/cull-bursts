@@ -9,9 +9,12 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from .manifest import Bursts
+from .polygons import raster_polygon
 
 Box = tuple[int, int, int, int]
 Size = tuple[int, int]
+SHAPE_KEYS = {"center", "size", "box", "polygon", "holes"}
+GEOMETRY_KEYS = SHAPE_KEYS | {"preview_size", "union"}
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,8 @@ class RegionMasks:
     general_mask: Image.Image = field(repr=False)
     key_mask: Image.Image = field(repr=False)
     key_outside_general_pixels: int | None
+    # Masks are local to each source_box. Plain rectangles need no extra array.
+    detail_masks: dict[str, Image.Image] = field(default_factory=dict, repr=False)
 
     @property
     def has_general(self) -> bool:
@@ -63,10 +68,10 @@ def group_regions(
     if type(burst_id) is not int or not 1 <= burst_id <= len(groups):
         raise ValueError(f"burst_id 必须是有效组号，当前清单共 {len(groups)} 组")
     if not isinstance(regions, list) or not regions:
-        raise ValueError("regions 必须是非空的矩形列表")
+        raise ValueError("regions 必须是非空的区域列表")
     group = groups[burst_id - 1]
     by_frame: dict[int, dict[str, dict]] = {}
-    allowed = {"frame_id", "region_id", "source", "region_type", "center", "size", "box", "preview_size"}
+    allowed = {"frame_id", "region_id", "source", "region_type"} | GEOMETRY_KEYS
     for pos, region in enumerate(regions, 1):
         if not isinstance(region, dict) or region.keys() - allowed:
             raise ValueError(f"第 {pos} 个区域格式不正确或包含未知字段")
@@ -99,7 +104,7 @@ def _size(value: object, key: str) -> Size:
     return value[0], value[1]
 
 
-def _rectangle(region: dict, size: Size) -> Box:
+def _rectangle(region: dict, size: Size, preview: Size | None) -> Box:
     """Map half-open input edges to the upright source, before clipping."""
     width, height = size
     if "box" in region:
@@ -111,11 +116,8 @@ def _rectangle(region: dict, size: Size) -> Box:
         left, top, right, bottom = box
         if left >= right or top >= bottom:
             raise ValueError("矩形的宽和高必须大于零")
-        if "preview_size" in region:
-            pw, ph = _size(region["preview_size"], "preview_size")
-            # A proportional preview can differ by one pixel due to rounding.
-            if abs(width * ph - height * pw) > max(width, height):
-                raise ValueError("preview_size 与转正后的原片比例不符，请检查方向和尺寸")
+        if preview is not None:
+            pw, ph = preview
             # Round outwards with integer arithmetic, including negative edges.
             return (
                 left * width // pw, top * height // ph,
@@ -123,8 +125,8 @@ def _rectangle(region: dict, size: Size) -> Box:
             )
         return left, top, right, bottom
 
-    if "preview_size" in region:
-        raise ValueError("preview_size 只能与 box 一起指定")
+    if preview is not None:
+        raise ValueError("preview_size 只能与 box 或 polygon 一起指定")
     center = region.get("center")
     if not (
         isinstance(center, list) and len(center) == 2
@@ -139,14 +141,63 @@ def _rectangle(region: dict, size: Size) -> Box:
     return left, top, left + w, top + h
 
 
-def resolve_regions(regions: list[dict], size: Size) -> list[dict]:
-    """Resolve one frame's rectangles without allocating a pixel buffer."""
+def _shape(shape: dict, size: Size, preview: Size | None) -> tuple[Box, bool, Image.Image | None]:
+    if "polygon" in shape:
+        if shape.keys() & {"center", "size", "box"}:
+            raise ValueError("polygon 不能与矩形参数同时使用")
+        return raster_polygon(shape["polygon"], shape.get("holes", []), size, preview or size)
+    if "holes" in shape:
+        raise ValueError("holes 必须与 polygon 一起指定")
+    requested = _rectangle(shape, size, preview)
+    left, top, right, bottom = requested
+    box = max(left, 0), max(top, 0), min(right, size[0]), min(bottom, size[1])
+    if box[0] >= box[2] or box[1] >= box[3]:
+        raise ValueError("矩形完全位于画面之外")
+    return box, requested != box, None
+
+
+def _bounds(boxes: list[Box]) -> Box:
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def _local(box: Box, x: int, y: int) -> Box:
+    return box[0] - x, box[1] - y, box[2] - x, box[3] - y
+
+
+def _geometry(region: dict, size: Size) -> tuple[Box, bool, Image.Image | None]:
+    preview = None
+    if "preview_size" in region:
+        preview = _size(region["preview_size"], "preview_size")
+        # A proportional preview can differ by one pixel due to rounding.
+        if abs(size[0] * preview[1] - size[1] * preview[0]) > max(size):
+            raise ValueError("preview_size 与转正后的原片比例不符，请检查方向和尺寸")
+    if "union" not in region:
+        return _shape(region, size, preview)
+    parts = region["union"]
+    if region.keys() & SHAPE_KEYS or not isinstance(parts, list) or not parts:
+        raise ValueError("union 应单独指定为非空形状列表")
+    if any(not isinstance(p, dict) or p.keys() - SHAPE_KEYS for p in parts):
+        raise ValueError("union 内只接受矩形或多边形，preview_size 在外层指定")
+    draws = [_shape(p, size, preview) for p in parts]
+    box = _bounds([b for b, _, _ in draws])
+    mask = Image.new("L", (box[2] - box[0], box[3] - box[1]))
+    for bounds, _, part in draws:
+        mask.paste(255, _local(bounds, box[0], box[1]), part)
+    return box, any(clipped for _, clipped, _ in draws), mask
+
+
+def prepare_regions(
+    regions: list[dict], size: Size
+) -> tuple[list[dict], dict[str, Image.Image]]:
+    """Keep box-local masks separate from the JSON-serializable metadata."""
     if not isinstance(regions, list) or not regions:
         raise ValueError("每帧至少需要一个区域")
     width, height = size
     if type(width) is not int or type(height) is not int or min(size) < 1:
         raise ValueError("原片尺寸需要两个正整数")
     records = []
+    detail_masks = {}
     seen = set()
     for region in regions:
         region_id = region.get("region_id") if isinstance(region, dict) else None
@@ -156,22 +207,25 @@ def resolve_regions(regions: list[dict], size: Size) -> list[dict]:
         if region.get("region_type", "general") not in ("general", "key"):
             raise ValueError(f"区域 {region_id} 的 region_type 必须是 general 或 key")
         try:
-            requested = _rectangle(region, size)
+            box, clipped, mask = _geometry(region, size)
         except ValueError as error:
             raise ValueError(f"区域 {region_id}：{error}") from error
-        left, top, right, bottom = requested
-        clipped = max(left, 0), max(top, 0), min(right, width), min(bottom, height)
-        if clipped[0] >= clipped[2] or clipped[1] >= clipped[3]:
-            raise ValueError(f"区域 {region_id} 完全位于画面之外")
+        if mask is not None:
+            detail_masks[region_id] = mask
         records.append({
             "region_id": region_id,
             "region_type": region.get("region_type", "general"),
-            "input": {k: region[k] for k in ("center", "size", "box", "preview_size") if k in region},
-            "source_box": clipped,
-            "clipped": requested != clipped,
+            "input": {k: v for k, v in region.items() if k in GEOMETRY_KEYS},
+            "source_box": box,
+            "clipped": clipped,
         })
 
-    return records
+    return records, detail_masks
+
+
+def resolve_regions(regions: list[dict], size: Size) -> list[dict]:
+    """Resolve one frame's geometry and return only its serializable records."""
+    return prepare_regions(regions, size)[0]
 
 
 def build_region_masks(
@@ -180,20 +234,17 @@ def build_region_masks(
     """Rasterize the overall union and the key subset on a common local grid."""
     if type(padding) is not int or padding < 0:
         raise ValueError("padding 必须是非负整数")
-    records = resolve_regions(regions, size)
-    boxes = [record["source_box"] for record in records]
-    x0 = max(0, min(b[0] for b in boxes) - padding)
-    y0 = max(0, min(b[1] for b in boxes) - padding)
-    x1 = min(size[0], max(b[2] for b in boxes) + padding)
-    y1 = min(size[1], max(b[3] for b in boxes) + padding)
+    records, details = prepare_regions(regions, size)
+    left, top, right, bottom = _bounds([record["source_box"] for record in records])
+    x0, y0 = max(0, left - padding), max(0, top - padding)
+    x1, y1 = min(size[0], right + padding), min(size[1], bottom + padding)
     general = Image.new("L", (x1 - x0, y1 - y0), 0)
     key = Image.new("L", general.size, 0)
     for record in records:
-        left, top, right, bottom = record["source_box"]
-        local = left - x0, top - y0, right - x0, bottom - y0
+        local = _local(record["source_box"], x0, y0)
         record["local_box"] = local
         target = key if record["region_type"] == "key" else general
-        target.paste(255, local)
+        target.paste(255, local, details.get(record["region_id"]))
 
     # Every key pixel also contributes to the overall union, only once.
     # Track spillover so a bad annotation can be detected without losing pixels.
@@ -205,7 +256,7 @@ def build_region_masks(
         before = general.histogram()[255]
         general.paste(255, (0, 0, *general.size), key)
         outside = general.histogram()[255] - before
-    return RegionMasks((x0, y0, x1, y1), records, general, key, outside)
+    return RegionMasks((x0, y0, x1, y1), records, general, key, outside, details)
 
 
 def _read_frame(

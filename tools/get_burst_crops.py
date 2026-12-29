@@ -10,7 +10,7 @@ from ai_culling.regions import read_region_request
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="从全分辨率 JPEG 提取多个矩形，每帧一张透明 PNG")
+    parser = argparse.ArgumentParser(description="从全分辨率 JPEG 提取矩形和多边形并集，每帧一张透明 PNG")
     parser.add_argument("root", type=Path, help="照片根目录")
     parser.add_argument("--request", required=True, type=Path, help="包含 burst_id 和 regions 的 JSON 请求")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取根目录下的 burst_list.txt")

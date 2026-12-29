@@ -1,0 +1,29 @@
+# 本地环境及 Python 生成的文件
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+.idea/
+.vscode/
+.env
+.DS_Store
+Thumbs.db
+
+# 实拍照片、调整记录、个人清单和中间结果
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[nN][eE][fF]
+*.[xX][mM][pP]
+*.[nN][kK][sS][cC]
+NKSC_PARAM/
+burst_list*.txt
+selection_list*.txt
+!examples/*.example.txt
+photos/
+previews/
+outputs/
+.cache/

@@ -1,0 +1,251 @@
+"""Run each command from disk as a separate conversation would."""
+
+import io
+import json
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw, JpegImagePlugin
+
+from ai_culling.manifest import read_batch_id, read_bursts, write_bursts
+from tools.workflow import main
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def save(path, data):
+    Path(path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+class WorkflowTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / "照片"
+        self.root.mkdir()
+        self.task = self.base / "飞行.culling"
+        self.output = self.base / "review"
+        self.source = self.base / "manual.txt"
+        self.names = ["甲.jpg", "乙.png", "丙.jpg", "丁.jpeg"]
+        for index, name in enumerate(self.names):
+            image = Image.new("RGB", (720, 480), "#939393")
+            ImageDraw.Draw(image).rectangle((310, 208, 390, 260), fill="white")
+            exif = Image.Exif()
+            exif[36867] = "2026:12:29 13:14:15"
+            exif[37521] = str(index)
+            image.save(self.root / name, exif=exif)
+
+    def cli(self, command, *args, error=None):
+        params = [command]
+        if command == "init":
+            params.extend([self.root, "--task", self.task, "-o", self.output, "--intent", "观察编号"])
+        else:
+            params.append(self.task)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(list(map(str, [*params, *args])))
+        self.assertEqual(code, int(error is not None), err.getvalue() or out.getvalue())
+        if error is not None:
+            self.assertIn(error, err.getvalue())
+            return
+        return json.loads(out.getvalue())
+
+    def start(self, groups, *args):
+        write_bursts(self.source, groups, batch_id="261230-042")
+        return self.cli("init", "--list", self.source, *args)
+
+    def annotate(self, plan):
+        ratings = read(plan["aesthetics"])
+        for i, row in enumerate(ratings["frames"]):
+            row.update(aesthetic_score=80 - i, aesthetic_reason="机身完整")
+        save(plan["aesthetics"], ratings)
+        for part in plan["parts"]:
+            request = {"burst_id": part["burst_id"], "key_weights": {"number": 2}, "regions": []}
+            for frame in part["frames"]:
+                item = {k: frame[k] for k in ("source", "frame_id", "preview_size")}
+                request["regions"].extend([
+                    dict(item, region_id="body", region_type="general", box=[180, 130, 520, 350]),
+                    dict(item, region_id="number", region_type="key", box=[280, 190, 420, 280]),
+                ])
+            save(part["request"], request)
+
+    def test_scan_and_resume_after_agent_and_subject_splits(self):
+        source_bytes = [(self.root / name).read_bytes() for name in self.names]
+        start = self.cli("init", "--max-interval", "0.5", "--max-frames", 3,
+                         "--min-subject-similarity", "1")
+        self.assertEqual(start["total_groups"], 2)
+        self.assertEqual(read_bursts(self.task / "burst_list.txt"), [self.names[:3], self.names[3:]])
+        first = self.cli("next")
+        self.assertEqual(first["intent"], "观察编号")
+        Path(first["list"]).write_text("甲.jpg\n\n乙.png\n丙.jpg\n", encoding="utf-8")
+        plan = self.cli("next")
+        self.assertEqual([p["burst_id"] for p in plan["parts"]], [1, 2])
+        frame = plan["parts"][1]["frames"][0]
+        self.assertEqual(frame["frame_id"], 1)
+        self.assertEqual(frame["preview"], first["parts"][0]["frames"][1]["preview"])
+        self.annotate(plan)
+        self.assertEqual(self.cli("next"), plan)
+        self.cli("finalize", error="未提交")
+        with patch("ai_culling.sam31.Sam31", side_effect=AssertionError("Direct loaded SAM")):
+            one = self.cli("submit", "--group", 1, "--check")
+        self.assertEqual(one["next_group"], 2)
+        self.assertEqual(one["reports"][1]["subject_split"]["count"], 2)
+        for part in one["reports"]:
+            for name in part["checks"]:
+                self.assertTrue((Path(one["accepted"]) / name).is_file())
+        self.cli("submit", "--group", 1, error="进度")
+        next_group = self.cli("next")
+        self.assertEqual(next_group["group"], 2)
+        self.assertEqual(next_group["parts"][0]["burst_id"], 3)
+        self.assertEqual(read_bursts(Path(next_group["reviewed_list"])),
+                         [self.names[:1], self.names[1:3], self.names[3:]])
+        self.annotate(next_group)
+        self.assertEqual(self.cli("submit", "--group", 2)["state"], "ready")
+        self.assertEqual(self.cli("next")["state"], "ready")
+        # Later draft edits cannot change accepted requests or ratings.
+        save(plan["aesthetics"], {})
+        save(plan["parts"][1]["request"], {})
+        Path(plan["list"]).write_text("甲.jpg\n乙.png\n丙.jpg\n", encoding="utf-8")
+        self.cli("submit", "--replace", "--group", 1, error="分段数量")
+        with patch("ai_culling.workflow.score_burst", side_effect=AssertionError("re-scored")):
+            result = self.cli("finalize")
+        self.assertEqual(result["final_groups"], 4)
+        self.assertEqual(self.cli("finalize"), result)
+        self.assertEqual(self.cli("status"), result)
+        self.cli("submit", "--group", 2, "--replace", error="已发布")
+        self.assertEqual(read_bursts(self.output / "reviewed.txt"),
+                         [self.names[:1], self.names[1:3], self.names[3:]])
+        self.assertEqual(read_bursts(self.output / "burst_list.txt"), [[n] for n in self.names])
+        self.assertEqual(read_batch_id(self.output / "burst_list.txt"), start["batch_id"])
+        for i, name in enumerate(self.names, 1):
+            group = self.output / f"{result['batch_id']}-{i:04d}"
+            [photo] = group.iterdir()
+            with Image.open(photo) as img:
+                self.assertEqual(img.size, (720, 480))
+                self.assertEqual(JpegImagePlugin.get_sampling(img), 0)
+                data = json.loads(img.getexif().get_ifd(34665)[37510][8:])
+                self.assertEqual(data["group_name"], group.name)
+                self.assertEqual(data["source"], name)
+                self.assertEqual(data["aesthetic_reason"], "机身完整")
+                self.assertEqual(data["ranks"]["general_sharpness"], {"rank": 1, "count": 1})
+        self.assertEqual(source_bytes, [(self.root / name).read_bytes() for name in self.names])
+
+    def test_bad_partition_or_partial_submission_cannot_skip_a_photo(self):
+        self.start([self.names[:3]])
+        plan = self.cli("next")
+        for wrong in ("甲.jpg\n乙.png", "乙.png\n甲.jpg\n丙.jpg", "甲.jpg\n乙.png\n乙.png\n丙.jpg"):
+            Path(plan["list"]).write_text(wrong, encoding="utf-8")
+            self.cli("next", error="空行")
+        Path(plan["list"]).write_text("甲.jpg\n\n乙.png\n丙.jpg", encoding="utf-8")
+        plan = self.cli("next")
+        self.annotate(plan)
+        second = plan["parts"][1]["request"]
+        good = read(second)
+        for wrong, message in (({"burst_id": 1}, "burst_id"), ({"regions": good["regions"][:2]}, "缺少帧")):
+            save(second, {**good, **wrong})
+            self.cli("submit", "--group", 1, error=message)
+        good["regions"][0]["source"] = "甲.jpg"
+        save(second, good)
+        self.cli("submit", "--group", 1, error="source")
+        del good["regions"][0]["source"]
+        save(second, good)
+        self.cli("submit", "--group", 1, error="source")
+        self.assertEqual(self.cli("status")["done_groups"], 0)
+        self.assertFalse(list((self.task / "accepted").iterdir()))
+        self.annotate(plan)
+        self.assertEqual(self.cli("submit", "--group", 1)["state"], "ready")
+
+    def test_revision_is_atomic_and_failed_export_can_retry(self):
+        self.start([self.names[:2]], "--format", "png", "--no-subject-split")
+        plan = self.cli("next")
+        self.annotate(plan)
+        first = self.cli("submit", "--group", 1)
+        before = read(self.task / "progress.json")
+        ratings = read(plan["aesthetics"])
+        ratings["frames"][0]["aesthetic_score"] = -2
+        save(plan["aesthetics"], ratings)
+        self.cli("submit", "--group", 1, "--replace", error="aesthetic_score")
+        self.assertEqual(read(self.task / "progress.json"), before)
+        ratings["frames"][0]["aesthetic_score"] = 34
+        save(plan["aesthetics"], ratings)
+        revised = self.cli("submit", "--group", 1, "--replace")
+        self.assertNotEqual(first["accepted"], revised["accepted"])
+        self.assertTrue(Path(first["accepted"]).exists())
+        with patch("ai_culling.workflow.write_final_previews", side_effect=OSError("out of space")):
+            self.cli("finalize", error="out of space")
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.cli("status")["state"], "ready")
+        self.assertEqual(self.cli("finalize")["state"], "complete")
+        self.assertEqual(len(list(self.output.glob("*/*.png"))), 2)
+        scores = read(self.output / "scores_0001.json")
+        self.assertNotIn("subject_split", scores)
+        self.assertEqual(scores["frames"][0]["aesthetic_score"], 34)
+
+    def test_optional_tracking_bundle_once_and_reuse_offline(self):
+        self.start([self.names[:2]])
+        plan = self.cli("next")
+        self.annotate(plan)
+        path = plan["parts"][0]["request"]
+        request = read(path)
+        first, key1, _, key2 = request["regions"]
+        first["sam31"] = {"box": first.pop("box"), "padding": 0, "track_to": 2}
+        request["regions"] = [first, key1, key2]
+        save(path, request)
+        with patch("ai_culling.sam31.Sam31", side_effect=RuntimeError("no CUDA")):
+            self.cli("submit", "--group", 1, error="no CUDA")
+        self.assertEqual(self.cli("status")["done_groups"], 0)
+        with patch("ai_culling.sam31.Sam31") as sam:
+            sam.return_value.return_value = [Image.new("1", (340, 220), 1)] * 2
+            submitted = self.cli("submit", "--group", 1, "--checkpoint", self.base / "sam.pt")
+            sam.assert_called_once_with(self.base / "sam.pt")
+            saved = Path(submitted["accepted"]) / "regions_0001.zip"
+            self.assertTrue(saved.is_file())
+            self.assertEqual(self.cli("next", "--group", 1)["accepted_requests"], [str(saved)])
+            self.cli("submit", "--group", 1, "--replace", "--request", saved)
+            self.cli("finalize")
+            self.assertEqual(sam.call_count, 1)
+        scores = read(self.output / "scores_0001.json")
+        self.assertEqual(scores["key_weights"], {"number": 1.0})
+        self.assertEqual(len(scores["frames"]), 2)
+
+    def test_preexisting_list_and_reviews_are_read_only_and_change_detection(self):
+        table = self.base / "aesthetics.json"
+        save(table, {"frames": [{"source": "甲.jpg", "aesthetic_score": 79}]})
+        self.start([self.names[:2]], "--aesthetics", table, "--preview-side", 360)
+        original = self.source.read_bytes()
+        plan = self.cli("next")
+        self.assertEqual(plan["parts"][0]["frames"][0]["preview_size"], [360, 240])
+        self.assertEqual([r["aesthetic_score"] for r in read(plan["aesthetics"])["frames"]], [79, None])
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual(read_batch_id(self.task / "burst_list.txt"), "261230-042")
+        self.cli("init", "--list", self.source, error="已存在")
+        (self.root / "甲.jpg").write_bytes(b"changed")
+        self.cli("submit", "--group", 1, error="变化")
+        self.assertFalse(self.output.exists())
+
+    def test_refuse_existing_and_nested_output(self):
+        self.output = self.task / "result"
+        self.cli("init", error="不能互相包含")
+        self.output = self.base / "existing"
+        self.output.mkdir()
+        self.cli("init", error="已存在")
+        self.assertFalse(self.task.exists())
+
+    def test_mismatched_ratings_or_changed_source_before_export(self):
+        table = self.base / "aesthetics.json"
+        save(table, {"frames": [{"source": "missing.jpg", "aesthetic_score": 79}]})
+        write_bursts(self.source, [self.names[:1]])
+        self.cli("init", "--list", self.source, "--aesthetics", table, error="没有匹配")
+        self.cli("init", "--list", self.source)
+        self.annotate(self.cli("next"))
+        self.cli("submit", "--group", 1)
+        (self.root / "甲.jpg").write_bytes(b"changed")
+        self.cli("finalize", error="变化")
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.cli("status")["state"], "ready")

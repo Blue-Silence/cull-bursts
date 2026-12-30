@@ -1,0 +1,4 @@
+interface:
+  display_name: "AI 连拍选片"
+  short_description: "按拍摄意图检查构图和重点部位，逐组评分、断点续跑并导出选片照片"
+  default_prompt: "使用 $cull-bursts 按拍摄意图分析这个目录的连拍，按最终分组导出带评分的照片。"

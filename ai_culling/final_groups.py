@@ -1,8 +1,10 @@
 """Assign display names once, in the order of the fully split batch."""
 
+import json
 from collections.abc import Iterable
+from pathlib import Path
 
-from .manifest import Bursts, group_name
+from .manifest import Bursts, group_name, write_bursts
 from .rankings import with_rankings
 from .subjects import split_burst
 
@@ -69,3 +71,16 @@ def finalize_groups(groups: Bursts, reports: Iterable[dict], batch_id: str) -> t
             for row in report["frames"]:
                 row.update(names[row.get("subject_group", 1) - 1])
     return index, by_burst
+
+
+def write_final_index(folder: Path, batch_id: str, index: list[dict], named: dict[int, dict]) -> None:
+    """Write the same ordered list and reports for standalone and managed exports."""
+    def save(name, data):
+        with (folder / name).open("x", encoding="utf-8", newline="\n") as stream:
+            json.dump(data, stream, ensure_ascii=False, allow_nan=False, indent=2)
+            stream.write("\n")
+
+    write_bursts(folder / "burst_list.txt", [g["sources"] for g in index], batch_id=batch_id)
+    save("final_groups.json", {"batch_id": batch_id, "groups": index})
+    for number, report in named.items():
+        save(f"scores_{number:04d}.json", report)

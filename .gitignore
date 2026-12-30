@@ -47,3 +47,4 @@ sam3.1*.pt
 burst_*.zip
 outputs/
 .cache/
+*.culling/

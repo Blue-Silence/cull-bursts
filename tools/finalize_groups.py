@@ -6,17 +6,11 @@ import sys
 from pathlib import Path
 
 from ai_culling.archives import new_folder
-from ai_culling.final_groups import finalize_groups
-from ai_culling.manifest import new_batch_id, read_batch_id, read_bursts, write_bursts
+from ai_culling.final_groups import finalize_groups, write_final_index
+from ai_culling.manifest import new_batch_id, read_batch_id, read_bursts
 from ai_culling.region_previews import write_final_previews
 from ai_culling.regions import read_region_request
 from tools import add_review_options
-
-
-def _save(path: Path, data: dict) -> None:
-    with path.open("x", encoding="utf-8", newline="\n") as stream:
-        json.dump(data, stream, ensure_ascii=False, allow_nan=False, indent=2)
-        stream.write("\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -42,10 +36,7 @@ def main(argv: list[str] | None = None) -> int:
         batch_id = read_batch_id(source) or saved_id or new_batch_id()
         index, named = finalize_groups(groups, reports, batch_id)
         with new_folder(args.output) as folder:
-            write_bursts(folder / "burst_list.txt", [g["sources"] for g in index], batch_id=batch_id)
-            _save(folder / "final_groups.json", {"batch_id": batch_id, "groups": index})
-            for number, report in named.items():
-                _save(folder / f"scores_{number:04d}.json", report)
+            write_final_index(folder, batch_id, index, named)
             for path in args.previews or []:
                 request = read_region_request(path)
                 number = request["burst_id"]

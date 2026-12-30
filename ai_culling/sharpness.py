@@ -9,6 +9,7 @@ import numpy as np
 from .manifest import Bursts
 from .rankings import with_rankings
 from .regions import Box, RegionFrame, get_region_frames
+from .subjects import DEFAULT_SUBJECT_SIMILARITY, split_subjects, subject_view
 
 REBLUR_SIZE = 11
 # A directional box filter followed by a 3x3 Sobel operator.
@@ -122,13 +123,24 @@ def _score_frame(frame: RegionFrame) -> dict:
 
 def score_burst(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict], *, key_weights: dict | None = None,
+    min_subject_similarity: float | None = DEFAULT_SUBJECT_SIMILARITY,
 ) -> dict:
-    """Measure native pixels once, then compare numeric results within this request."""
+    """Read each frame once, then normalize and rank only within its final group."""
+    if min_subject_similarity is not None and not 0 <= min_subject_similarity <= 1:
+        raise ValueError("主体相似度阈值必须在 0 到 1 之间")
     frames = get_region_frames(root, groups, burst_id, regions, padding=PADDING, key_weights=key_weights)
-    return with_rankings({
+    rows, views = [], []
+    for frame in frames:
+        if min_subject_similarity is not None:
+            views.append(subject_view(frame))
+        rows.append(_score_frame(frame))
+    report = {
         "burst_id": burst_id,
         "method": "masked_sharpness_v1",
         "reblur_size": REBLUR_SIZE,
         "higher_is_sharper": True,
-        "frames": [_score_frame(frame) for frame in frames],
-    }, key_weights)
+        "frames": rows,
+    }
+    if min_subject_similarity is not None:
+        report["subject_split"] = split_subjects(rows, views, min_subject_similarity)
+    return with_rankings(report, key_weights)

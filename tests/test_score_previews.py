@@ -55,10 +55,11 @@ class ScorePreviewTests(unittest.TestCase):
 
     def test_score_once_keep_json_unchanged_and_rank_only_matching_regions(self):
         with patch("tools.score_sharpness.score_burst", wraps=score_burst) as scoring:
-            code, data, err = self.run_cli(score, "--previews", self.out, "--max-side", "750")
+            code, data, err = self.run_cli(score, "--no-subject-split", "--previews", self.out,
+                                           "--max-side", "750")
             scoring.assert_called_once()
         self.assertEqual(code, 0, err)
-        expected = score_burst(self.root, self.groups, 1, self.regions)
+        expected = score_burst(self.root, self.groups, 1, self.regions, min_subject_similarity=None)
         self.assertEqual(json.loads(data), expected)
         with ZipFile(self.out) as z:
             self.assertIsNone(z.testzip())
@@ -99,6 +100,8 @@ class ScorePreviewTests(unittest.TestCase):
             self.assertTrue(manifest["full_resolution"])
             self.assertEqual(manifest["format"], "PNG")
             self.assertIsNone(manifest["max_side"])
+            self.assertEqual(manifest["rank_scope"], "subject_group")
+            self.assertEqual([g["frame_ids"] for g in manifest["subject_groups"]], [[1, 2], [3]])
             for frame in manifest["frames"]:
                 self.assertEqual(frame["oriented_size"], frame["preview_size"])
                 with Image.open(io.BytesIO(a.read(frame["preview"]))) as image:
@@ -117,12 +120,18 @@ class ScorePreviewTests(unittest.TestCase):
                     self.assertEqual(embedded["general_sharpness"], frame["general_sharpness"])
                     for key in ("ranks", "weighted_key_score"):
                         self.assertEqual(embedded[key], frame[key])
-                    for key in ("key_weights", "key_maxima"):
-                        self.assertEqual(embedded[key], manifest[key])
+                    group = manifest["subject_groups"][frame["subject_group"] - 1]
+                    self.assertEqual(embedded["key_weights"], manifest["key_weights"])
+                    self.assertEqual(embedded["key_maxima"], group["key_maxima"])
+                    self.assertEqual(embedded["subject_group"], frame["subject_group"])
+                    self.assertEqual(embedded["subject_group_size"], len(group["frame_ids"]))
+                    self.assertEqual(embedded["subject_match"], frame.get("subject_match"))
+                    self.assertIn(f"Group {group['id']}/2", exif[270])
+                    self.assertEqual(frame["regions"][0]["score"]["count"], len(group["frame_ids"]))
                     self.assertIn("Weighted Key", exif[270])
                     if embedded["frame_id"] == 1:
-                        self.assertIn("Weighted Key 100.00 #1/2", exif[270])
-                        self.assertEqual(embedded["ranks"]["general_sharpness"], {"rank": 1, "count": 3})
+                        self.assertIn("Weighted Key 100.00 #1/1", exif[270])
+                        self.assertEqual(embedded["ranks"]["general_sharpness"], {"rank": 1, "count": 2})
                     self.assertEqual(embedded["scored_count"], 3)
                     self.assertEqual(embedded["burst_size"], 4)
                     self.assertEqual(embedded["source"], frame["source"])
@@ -177,7 +186,7 @@ class ScorePreviewTests(unittest.TestCase):
             {"frame_id": n, "region_id": "edge", "region_type": "key", "box": [435, 240, 455, 290]}
             for n in (1, 2, 3)
         ]
-        legacy = score_burst(self.root, self.groups, 1, regions)
+        legacy = score_burst(self.root, self.groups, 1, regions, min_subject_similarity=None)
         del legacy["key_weights"], legacy["key_maxima"]
         for f in legacy["frames"]:
             del f["weighted_key_score"], f["ranks"]
@@ -185,7 +194,7 @@ class ScorePreviewTests(unittest.TestCase):
         report.write_text(json.dumps(legacy))
         self.request.write_text(json.dumps({"burst_id": 1, "regions": regions,
                                             "key_weights": {"编号": 3, "edge": 1}}))
-        code, data, err = self.run_cli(score)
+        code, data, err = self.run_cli(score, "--no-subject-split")
         self.assertEqual(code, 0, err)
         actual = json.loads(data)
         self.assertEqual(actual["key_weights"], {"编号": .75, "edge": .25})

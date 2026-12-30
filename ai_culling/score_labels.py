@@ -40,8 +40,10 @@ def ranked_frames(scores: dict, burst_id: int, items: list) -> dict[int, dict]:
                 raise ValueError(f"{source} 区域 {name} 的评分与请求不符")
             if not isfinite(details[name]["tenengrad"]):
                 raise ValueError(f"{source} 区域 {name} 的分数无效")
-            by_region[kind, name].append(details[name])
+            by_region[frame.get("subject_group", 1), kind, name].append(details[name])
         ranked[index] = {**frame, "region_scores": details}
+        if len(scores.get("subject_groups", [])) > 1:
+            ranked[index]["subject_group_count"] = len(scores["subject_groups"])
     for rows in by_region.values():
         ranks = competition_ranks([row["tenengrad"] for row in rows])
         for row, rank in zip(rows, ranks, strict=True):
@@ -75,6 +77,9 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     if name_font is None or not name.isprintable():
         name, name_font = f"Frame {frame['frame_id']}", title
     scope = f"已评 {count}/{total} 张" if cn else f"Scored {count}/{total}"
+    if "subject_group_count" in frame:
+        number = f"{frame['subject_group']}/{frame['subject_group_count']}"
+        scope = f"子组 {number}" if cn else f"Group {number}"
     left = unit
     pad = round(unit * 0.75)
     labels = ("整体锐度", "重点锐度", "加权特征分") if cn else ("General", "Key", "Weighted key")

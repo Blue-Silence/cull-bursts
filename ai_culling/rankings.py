@@ -1,5 +1,6 @@
 """Burst-relative scores and independent competition ranks for the requested frames."""
 
+from itertools import groupby
 from math import fsum, isfinite
 
 
@@ -47,7 +48,25 @@ def with_rankings(scores: dict, key_weights: dict | None = None) -> dict:
         key_weights = scores.get("key_weights") or None
     weights = normalized_weights(key_weights, names)
     active = [name for name in weights if weights[name] > 0]
-    maxima = {name: max(row[name] for row in features if name in row) for name in active}
+    groups = []
+    order = groupby(zip(frames, features, strict=True), key=lambda pair: pair[0].get("subject_group", 1))
+    for number, rows in order:
+        if number != len(groups) + 1:
+            raise ValueError("主体子组编号必须从 1 开始且连续")
+        members, parts = zip(*rows)
+        maxima = _rank_group(members, parts, active, weights)
+        groups.append({"id": number, "frame_ids": [f["frame_id"] for f in members],
+                       "key_maxima": maxima})
+    result = {**scores, "key_weights": weights, "frames": frames,
+              "key_maxima": groups[0]["key_maxima"] if len(groups) == 1 else {}}
+    if any("subject_group" in frame for frame in frames):
+        result["subject_groups"] = groups
+    return result
+
+
+def _rank_group(frames, features, active, weights) -> dict:
+    maxima = {name: max(row[name] for row in features if name in row)
+              for name in active if any(name in row for row in features)}
 
     for frame, row in zip(frames, features, strict=True):
         # Never silently redistribute the weight of a missing feature to easier ones.
@@ -64,4 +83,4 @@ def with_rankings(scores: dict, key_weights: dict | None = None) -> dict:
             values = [v["tenengrad"] if v is not None else None for v in values]
         for frame, rank in zip(frames, competition_ranks(values), strict=True):
             frame["ranks"][metric] = rank
-    return {**scores, "key_weights": weights, "key_maxima": maxima, "frames": frames}
+    return maxima

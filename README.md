@@ -69,6 +69,8 @@ $photos = '..\sample'
 .\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_0001.json
 ```
 
+评分时默认进行[主体相似度检查](docs/sharpness.md#主体相似度与补切)。工具在内存中裁出每张照片的 General 区域，比较轮廓和内部明暗结构。相似度不高于 0.80 时新开子组，分开计算排名和加权特征分。可用 `--min-subject-similarity` 调节或 `--no-subject-split` 关闭。用 `--refined-list` 将补切结果另存为新清单。
+
 默认只向标准输出写 JSON。加 `-o ..\sample_scores\trial.json` 可另存新文件。三项指标均为同一部位内数值越高越锐，量纲不同，分开比较。工具保留各项原始值，另按整组统一的 `key_weights` 计算[加权特征分](docs/sharpness.md#加权特征分与排名)，省略时各重点部位等权。最终取舍由摄影师决定。详见[评分说明和实拍验证](docs/sharpness.md)。
 
 ### 给摄影师保存评分预览

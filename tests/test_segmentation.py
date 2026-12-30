@@ -118,6 +118,7 @@ class SegmentationTests(unittest.TestCase):
         json.dumps(records)
         scores = score_burst(self.root, self.groups, **request)
         self.assertEqual(scores["key_weights"], {"eye": 1})
+        self.assertEqual(scores["frames"][1]["subject_match"]["reference_frame_id"], 1)
         self.assertNotIn("masks/", json.dumps(scores))
         self.assertEqual(scores["frames"][0]["general_sharpness"]["pixels"], 1600)
         self.assertIsNone(scores["frames"][1]["key_sharpness"])

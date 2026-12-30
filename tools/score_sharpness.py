@@ -5,10 +5,11 @@ import json
 import sys
 from pathlib import Path
 
-from ai_culling.manifest import read_bursts
+from ai_culling.manifest import read_bursts, write_bursts
 from ai_culling.region_previews import write_region_previews
 from ai_culling.regions import read_region_request
 from ai_culling.sharpness import score_burst
+from ai_culling.subjects import DEFAULT_SUBJECT_SIMILARITY, refined_bursts
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -16,6 +17,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("root", type=Path, help="照片根目录")
     parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON 或本地蒙版 ZIP")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")
+    split = parser.add_mutually_exclusive_group()
+    split.add_argument("--min-subject-similarity", type=float, default=DEFAULT_SUBJECT_SIMILARITY,
+                       help="主体相似度须高于该值（0 到 1，默认 %(default).2f）")
+    split.add_argument("--no-subject-split", dest="min_subject_similarity", action="store_const",
+                       const=None, help="跳过主体比较，按整个请求排名")
+    parser.add_argument("--refined-list", type=Path, help="把本次主体补切另存为新 .txt 清单")
     parser.add_argument("-o", "--output", type=Path, help="另存为新 JSON，默认向标准输出写入 JSON")
     parser.add_argument("--previews", type=Path, nargs="?", const=True, metavar="ZIP_OR_DIR",
                         help="另存全尺寸无损 PNG 评分图，含评分 EXIF，可指定 ZIP 或新目录")
@@ -26,6 +33,10 @@ def main(argv: list[str] | None = None) -> int:
         if not root.is_dir():
             raise ValueError(f"照片根目录无效：{root}")
         output = args.output
+        refined = args.refined_list
+        if refined is not None:
+            if refined.suffix.lower() != ".txt" or refined.exists() or not refined.parent.is_dir():
+                raise ValueError("请用 --refined-list 指定已有目录中的新 .txt 文件")
         if output is not None:
             if output.suffix.lower() != ".json":
                 raise ValueError("锐度结果须使用 .json 扩展名")
@@ -42,11 +53,20 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("请用 --previews 指定新的 .zip 文件或无扩展名的新目录")
             if args.max_side is not None and args.max_side <= 0:
                 raise ValueError("--max-side 必须为正整数")
-        result = score_burst(root, groups, **request)
+        result = score_burst(root, groups, **request, min_subject_similarity=args.min_subject_similarity)
+        split_info = result.get("subject_split", {})
+        if split_info.get("missing_general"):
+            missing = "、".join(map(str, split_info["missing_general"]))
+            print(f"第 {missing} 帧缺少整体区域，本次跳过主体补切", file=sys.stderr)
+        elif split_info.get("count", 1) > 1:
+            print(f"按主体分为 {split_info['count']} 个子组，分别排名", file=sys.stderr)
         data = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)
         if previews is not None:
             write_region_previews(previews, root, groups, **request, max_side=args.max_side, scores=result)
             print(f"已生成评分图 {previews}", file=sys.stderr)
+        if refined is not None:
+            write_bursts(refined, refined_bursts(groups, result))
+            print(f"已另存补切清单 {refined}", file=sys.stderr)
         if output is None:
             print(data)
         else:

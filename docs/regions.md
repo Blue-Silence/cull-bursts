@@ -62,6 +62,7 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 
 - `frame.pixels` 为外接矩形内的真实像素，包含框间空隙。可用 `padding` 向四边多读若干原图像素，遇到画面边缘会截短。增加的像素只提供邻域上下文。
 - `general_mask` 覆盖所有整体区域和重点区域的并集。重点部位同时参与整体统计。
+- `masks.subject_mask()` 用于[主体相似度](sharpness.md#主体相似度与补切)，只取显式整体区域的并集，排除越界的重点框。无整体区域时返回 `None`。
 - `key_mask` 只覆盖重点区域的并集。两张蒙版分别对重叠像素去重。
 - `detail_masks[region_id]` 给出多边形、`union` 或辅助分割结果在自己的最小外接矩形内的蒙版，与 `local_box` 切片严格对齐。普通矩形没有额外蒙版，整个切片有效。
 - `masks.bounds` 记录窗口在原片中的位置。`masks.regions` 保留每个区域的类型、ID、原始输入、原片边界 `source_box` 和当前窗口内边界 `local_box`，便于逐部位统计。

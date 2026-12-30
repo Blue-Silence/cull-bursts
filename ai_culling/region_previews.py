@@ -170,6 +170,11 @@ def write_region_previews(
         header.update(metric="tenengrad", rank_scope="requested_frames", burst_size=len(groups[burst_id - 1]),
                       key_weights=scores["key_weights"], key_maxima=scores["key_maxima"],
                       full_resolution=max_side is None, format="PNG" if max_side is None else "JPEG")
+        for key in ("subject_split", "subject_groups"):
+            if key in scores:
+                header[key] = scores[key]
+        if len(scores.get("subject_groups", [])) > 1:
+            header["rank_scope"] = "subject_group"
 
     def entries():
         for i, (p, records) in enumerate(items):
@@ -178,6 +183,9 @@ def write_region_previews(
                 row = scores["frames"][i]
                 for key in ("general_sharpness", "key_sharpness", "weighted_key_score", "ranks"):
                     info[key] = row[key]
+                for key in ("subject_group", "subject_match"):
+                    if key in row:
+                        info[key] = row[key]
             yield p.filename, p.data, info
 
     if scores is not None and not destination.suffix:

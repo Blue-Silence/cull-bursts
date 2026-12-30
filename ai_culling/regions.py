@@ -40,6 +40,18 @@ class RegionMasks:
     def has_key(self) -> bool:
         return any(r["region_type"] == "key" for r in self.regions)
 
+    def subject_mask(self) -> Image.Image | None:
+        """Explicit General union, excluding any Key spill added for sharpness."""
+        if not self.has_general:
+            return None
+        if not self.key_outside_general_pixels:
+            return self.general_mask
+        result = Image.new("L", self.general_mask.size)
+        for record in self.regions:
+            if record["region_type"] == "general":
+                result.paste(255, record["local_box"], self.detail_masks.get(record["region_id"]))
+        return result
+
 
 @dataclass(frozen=True)
 class RegionFrame:

@@ -25,6 +25,8 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         f"Key {value(key)} {rank_text(ranks['key_sharpness'])}",
         f"Weighted Key {number} {rank_text(ranks['weighted_key_score'])}",
     ]
+    if "subject_group_count" in frame:
+        summary.insert(0, f"Group {frame['subject_group']}/{frame['subject_group_count']}")
     regions = []
     for record in records:
         name, label = record["region_id"], record["label"]
@@ -51,6 +53,11 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         "key_outside_general_pixels": frame["key_outside_general_pixels"],
         "region_scores": regions,
     }
+    if "subject_group" in frame:
+        group = scores["subject_groups"][frame["subject_group"] - 1]
+        payload.update(subject_group=group["id"], subject_group_size=len(group["frame_ids"]),
+                       subject_group_count=len(scores["subject_groups"]), key_maxima=group["key_maxima"],
+                       subject_match=frame.get("subject_match"), subject_split=scores["subject_split"])
     data = json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     exif = TiffImagePlugin.ImageFileDirectory_v2()
     exif[ExifTags.Base.Orientation] = 1

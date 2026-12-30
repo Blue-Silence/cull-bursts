@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 from .curves import CURVES, raster_curve
 from .manifest import Bursts
 from .photos import open_photo
-from .polygons import raster_polygon
+from .polygons import normalize_rings, raster_polygon
 from .rankings import normalized_weights
 
 Box = tuple[int, int, int, int]
@@ -113,7 +113,10 @@ def _validate_weights(weights: dict, regions: list[dict]) -> None:
 
 
 def _parse_request(data: str, *, workflow: bool = False) -> dict:
-    request = json.loads(data)
+    return validate_request(json.loads(data), workflow=workflow)
+
+
+def validate_request(request: dict, *, workflow: bool = False) -> dict:
     optional = {"key_weights", "locate_keys"} if workflow else {"key_weights"}
     if not isinstance(request, dict) or set(request) - optional != {"burst_id", "regions"}:
         raise ValueError("请求应为包含 burst_id 和 regions 的 JSON 对象")
@@ -122,6 +125,9 @@ def _parse_request(data: str, *, workflow: bool = False) -> dict:
         raise ValueError("burst_id 必须是正整数")
     if "key_weights" in request:
         _validate_weights(request["key_weights"], request["regions"])
+    if isinstance(request["regions"], list):
+        return {**request, "regions": [normalize_rings(r) if isinstance(r, dict) else r
+                                       for r in request["regions"]]}
     return request
 
 

@@ -7,6 +7,33 @@ from PIL import Image
 Point = tuple[int, int]
 
 
+def point_pairs(raw):
+    """Accept an entire ring of pairs or one flat sequence of integer coordinates."""
+    if isinstance(raw, list) and raw and not isinstance(raw[0], list):
+        if len(raw) < 6 or len(raw) % 2 or any(type(n) is not int for n in raw):
+            raise ValueError("扁平多边形应为至少三对整数坐标 [x1,y1,x2,y2,x3,y3,...]")
+        return [raw[i:i+2] for i in range(0, len(raw), 2)]
+    return raw
+
+
+def normalize_rings(shape: dict) -> dict:
+    """Keep a single representation in snapshots, cache keys and D templates."""
+    def normalize(part):
+        if not isinstance(part, dict):
+            return part
+        result = part.copy()
+        if "polygon" in part:
+            result["polygon"] = point_pairs(part["polygon"])
+        if isinstance(part.get("holes"), list):
+            result["holes"] = [point_pairs(ring) for ring in part["holes"]]
+        return result
+
+    result = normalize(shape)
+    if isinstance(shape.get("union"), list):
+        result["union"] = [normalize(part) for part in shape["union"]]
+    return result
+
+
 def _turn(a: Point, b: Point, c: Point) -> int:
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
@@ -51,6 +78,7 @@ def _validate(points: list[Point]) -> None:
 
 
 def _vertices(raw: object, size: Point, grid: Point) -> list[Point]:
+    raw = point_pairs(raw)
     if not isinstance(raw, list):
         raise ValueError("polygon 和每个孔洞都应为 [[x, y], ...]")
     w, h = size

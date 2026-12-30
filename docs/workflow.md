@@ -79,6 +79,30 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 
 默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，Agent 选片不填 `track_to`。SAM 只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名、EXIF 和 XMP。
 
+### 紧凑标注
+
+每段使用一份 `frames` 草稿。复制本轮 `next` 的完整 `source` 字符串作为照片键，含相对子目录和扩展名。以 `general`、`key`、`exclude` 分类，再用部位 ID 对应一个形状。没有的类别省略。以下示例展示一张照片的结构。
+
+```json
+{
+  "key_weights": {"badge": 1},
+  "frames": {
+    "flight/A.JPG": {
+      "general": {"body": {"sam31": {"text": "helicopter", "box": [100,210,1420,840]}}},
+      "key": {"badge": {"circle": [918,545,17]}},
+      "exclude": {
+        "main_rotor": {"polygon": [0,80,1500,80,1400,370,80,320]},
+        "tail_rotor": {"union": [{"ellipse": [1300,440,45,32,25]}, {"stroke": [1315,428,1380,390,14]}]}
+      }
+    }
+  }
+}
+```
+
+工作流按当前分段清单和缩略图索引补齐 `burst_id`、段内 `frame_id`、`source`、`preview_size`、`region_type` 和 `region_id`。使用逐张转正预览的坐标，不按 JSON 键顺序编号，不推断任何空间位置。每段原片必须各出现一次，同一帧的 ID 跨类别唯一。路径与本段不符、重复字段、手写冲突字段或同时提供 `regions` 都会报错。顶层可保留正确的 `burst_id`。仅支持原片尺寸的 `center` 加 `size` 继续用标准格式。
+
+`frames` 仅供 `workflow submit` 的 JSON 输入，包括 `--request`、复核重交与返工。草稿保留原文，分割、定位、评分和快照使用展开后的标准请求。单独调用分割、预览或评分工具时用标准 `regions` 或已解析的 ZIP。两种 JSON 均可使用[扁平多边形](regions.md#多边形和并集)。
+
 ### 单参考定位与复核
 
 同一主体连续可见且有稳定特征时，默认使用 D。Agent 逐张看过照片，完成手工补切后，**在每段内自主选择一张清晰、重要特征可见、姿态有代表性的主参考帧**。条件相近时优先靠近序列中间，允许选首张或末张。不能按固定序号选，也无需预先运行锐度评分。参考身份不加分。

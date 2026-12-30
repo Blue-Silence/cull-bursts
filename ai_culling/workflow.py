@@ -23,6 +23,7 @@ from .segmentation import plan_regions, write_masks
 from .sharpness import score_burst
 from .similarity import DEFAULT_MIN_SIMILARITY
 from .subjects import DEFAULT_SUBJECT_SIMILARITY
+from .workflow_drafts import read_draft
 from .workflow_exports import (assign_names, check_owner, keep_boundaries, load as _load, publish_folders,
                                recover, replace_json, save as _save, task_lock)
 from .workflow_keys import Located, prepare_keys
@@ -267,6 +268,7 @@ class Workflow:
     def _score(
         self, folder: Path, groups: Bursts, number: int, path: Path,
         checkpoint: Path | None, check: bool, cuts: set[int], located: Located | None = None,
+        draft: dict | None = None,
     ) -> tuple[str, dict]:
         suffix = path.suffix.lower()
         if suffix not in (".json", ".zip"):
@@ -275,7 +277,10 @@ class Workflow:
             saved = located.snapshot(folder, number)
         else:
             saved = folder / f"regions_{number:04d}{suffix}"
-            shutil.copyfile(path, saved)
+            if draft is not None:
+                _save(saved, draft)
+            else:
+                shutil.copyfile(path, saved)
         request = read_region_request(saved)
         if request["burst_id"] != number:
             raise ValueError(f"{path.name} 的 burst_id 应为 {number}，请按 next 返回的分段顺序提交")
@@ -331,7 +336,7 @@ class Workflow:
             requests = [work / f"regions_{number:04d}.json" for number in numbers]
         if len(requests) != len(parts):
             raise ValueError("每一段需要单独一份区域请求，请按 next 返回的顺序提交")
-        drafts = {n: read_region_request(p, workflow=True)
+        drafts = {n: read_draft(p, n, groups[n - 1], work / "thumbnails")
                   for n, p in zip(numbers, requests, strict=True) if p.suffix.lower() == ".json"}
         first = drafts.get(numbers.start)
         if group > 1 and not confirm_keys and first and "locate_keys" not in first:
@@ -380,7 +385,7 @@ class Workflow:
                 stop = start + len(groups[number - 1])
                 cuts = {pos - start for pos in boundaries if start < pos < stop}
                 filename, summary = self._score(folder, groups, number, path, checkpoint, check or hold,
-                                                cuts, locations.get(number))
+                                                cuts, locations.get(number), drafts.get(number))
                 start = stop
                 files.append(filename)
                 reports.append(summary)

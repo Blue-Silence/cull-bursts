@@ -48,7 +48,7 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument("--group", type=_frames, help="查看指定初始组的工作文件")
     submit.add_argument("--group", type=_frames, required=True, help="next 返回的初始组号 group")
     submit.add_argument("--request", type=Path, nargs="+", dest="requests",
-                        help="按分段顺序指定区域 JSON（可含 locate_keys）或蒙版 ZIP，默认使用 next 中的路径")
+                        help="按分段顺序指定简写 frames 或标准 regions JSON（可含 locate_keys）或蒙版 ZIP，默认使用 next 中的路径")
     submit.add_argument("--checkpoint", type=Path, default=os.getenv("SAM31_CHECKPOINT"),
                         help="可选本地 SAM 3.1 权重，默认读取 SAM31_CHECKPOINT")
     submit.add_argument("--check", action="store_true", help="额外保存 1024 像素的评分缩略图供抽查")

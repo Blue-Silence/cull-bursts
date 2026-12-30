@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 from .archives import new_folder, new_zip
 from .key_locator import locate_keys, validate_rule
+from .polygons import normalize_rings
 from .regions import TEMPLATE_KEYS, group_regions, read_region_request, raster_regions
 from .workflow_exports import load, save
 
@@ -78,7 +79,7 @@ def _corrections(rows, answers):
             continue
         if not shape.keys() <= TEMPLATE_KEYS | {"holes", "union"}:
             raise ValueError("复核仅接受 Direct 选区或 absent 为 true")
-        item = dict(fields, region_type="key", **shape)
+        item = dict(fields, region_type="key", **normalize_rings(shape))
         records, _ = raster_regions([item], tuple(fields["preview_size"]))
         if records[0]["clipped"]:
             raise ValueError("复核框超出缩略图")

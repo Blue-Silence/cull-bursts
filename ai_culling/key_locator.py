@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .polygons import normalize_rings
 from .regions import TEMPLATE_KEYS, raster_regions
 from .workflow_exports import load
 
@@ -195,7 +196,7 @@ def locate_keys(request: dict, names: list[str], thumbnails: Path, rule: dict) -
     items = {(a["frame_id"], a["region_id"]): a for a in request["regions"]}
     templates = {}
     for key in keys:
-        base = items[ref + 1, key]
+        base = normalize_rings(items[ref + 1, key])
         templates[key] = base, _anchor(base, frames[ref]["preview_size"])
 
     images, poses, paths = [], [], []

@@ -104,7 +104,7 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 - `score_sharpness --previews`、`finalize_groups --previews` 和 `get_region_previews --scores` 统一支持 `--format jpeg`（默认）和 `--format png`。Python 调用使用 `preview_format="PNG"` 选择无损输出。图片索引记录 `format`，JPEG 还记录 `jpeg_quality` 和 `jpeg_subsampling`。
 - JPEG 质量 100 仍有损。四张 8256 × 5504 的实拍评分图合计 166.04 MiB，同批 PNG 为 274.07 MiB。评分计算在导出前已完成，切换格式不改变分数或排名。
 - 需要轻量副本时加 `--max-side 1536`，缩略图不含 EXIF 和 XMP，默认 JPEG 质量 90。普通缩略图和标框抽查仍默认长边 1536。
-- 左上角标出文件名、已评张数与整组张数（拆组时改为子组序号），以及整体锐度、重点锐度、加权特征分各自的数值和名次。若匹配到美学记录，紫色第四行显示美学分和名次。标签用短线连接实际轮廓，青色 G 表示整体区域，橙色 K 表示重点区域。一个 `union` 共用一个标签。
+- 左上角标出文件名、已评张数与整组张数（拆组时改为子组序号），以及整体锐度、重点锐度、加权特征分各自的数值和名次。若匹配到美学记录，紫色第四行显示美学分和名次。标签用短线连接实际轮廓，青色 G 表示整体区域，橙色 K 表示一般重点区域。使用[单参考定位](workflow.md#单参考定位与复核)时，左上角显示主参考文件名及参考帧身份，青绿色 K 标出参考模板，粉色 K 标出邻帧重试成功的部位并在左上角注明重试来源。一个 `union` 共用一个标签。
 - 部位排名只比较当前子组中类型和 `region_id` 相同的帧。仅有一张可比时，部位标签省略名次，左上角的有效汇总项仍标 `#1/1`。部位排名仅供复核，选片建议仍需结合其他证据。
 - `manifest.json` 和评分报告都记录归一化权重 `key_weights`、参与加权部位的最高值 `key_maxima`、每帧的锐度汇总、可选美学分与理由、各项名次 `ranks`。清单还保留选区轮廓和每个部位的 `score`，其中 `tenengrad`、`rank` 和 `count` 分别是原值、名次和可比帧数。标注图只在本地保存。
 
@@ -115,6 +115,8 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 ```
 
 ### 评分副本的 EXIF 和 XMP
+
+采用 D 定位时，评分 JSON 和图片索引各帧的 `key_location` 以及 XMP 的同名字段记录 `reference`、`is_reference` 和按特征 ID 列出的邻帧来源 `via`。照片内只写文件名，不带目录。`reviewed` 和 `absent` 分别列出补标和确认缺失的部位，仅在有记录时出现。
 
 全尺寸 JPEG、PNG 的 EXIF 评论只显示中文摘要。Honeyview 5.38 按 `Tab` 展开评论，Windows 文件属性中查看“备注”。例如 DSC_5964 的一份评分副本显示以下六行。
 
@@ -129,7 +131,7 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 
 | 字段 | 保存内容 |
 | --- | --- |
-| EXIF `UserComment` | 换行分隔的美学分、理由、三项锐度和组号。没有美学记录时从锐度开始。采用 `UNICODE` 标记、无 BOM 的 UTF-16BE 和大端 TIFF 目录 |
+| EXIF `UserComment` | 换行分隔的美学分、理由、三项锐度和组号。使用单参考定位时追加主参考文件名、段内帧号及适用的重试来源和特征 ID。没有美学记录时从锐度开始。采用 `UNICODE` 标记、无 BOM 的 UTF-16BE 和大端 TIFF 目录 |
 | EXIF `XPComment` | 同一份中文摘要，UTF-16LE 编码 |
 | EXIF `ImageDescription` | ASCII 评分、名次及部位明细 |
 | XMP `aic:Scores` | UTF-8 XML 内的完整 `ai_culling_scores_v1` JSON，包含摘要、保留原有换行的评语、帧号、文件名、组名、版本、权重、原始指标、各部位原片坐标与排名等 |

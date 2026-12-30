@@ -1,5 +1,7 @@
 """D-only localisation and the handoff to the reviewing agent before scoring."""
 
+import hashlib
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,9 +11,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from ai_culling.key_locator import _match, _rotation
+from ai_culling.key_locator import _locate, _match, _rotation, locate_keys
 from ai_culling.manifest import write_bursts
 from ai_culling.regions import read_region_request
+from ai_culling.score_metadata import read_score_metadata
 from ai_culling.workflow import Workflow, initialize
 from ai_culling.workflow_exports import load, replace_json
 
@@ -43,8 +46,9 @@ class LocatorTests(unittest.TestCase):
         self.work = Path(plan["work"])
         self.path = Path(plan["parts"][0]["request"])
 
-    def draft(self, sam=False):
-        request = dict(burst_id=1, locate_keys=dict(subject="body", keys=["badge", "text"]),
+    def draft(self, sam=False, reference=1, manual=(5,)):
+        request = dict(burst_id=1, locate_keys=dict(subject="body", keys=["badge", "text"],
+                                                    reference_frame_id=reference),
                        key_weights={"badge": 2, "text": 1}, regions=[])
         for j, (source, dx) in enumerate(zip(self.names, self.shifts), 1):
             f = dict(source=source, frame_id=j, preview_size=[600, 300])
@@ -52,7 +56,7 @@ class LocatorTests(unittest.TestCase):
             shape = {"sam31": {"box": box, "padding": 0}} if sam else {"box": box}
             request["regions"].extend([dict(f, region_id="body", region_type="general", **shape),
                                        dict(f, region_id="rotor", region_type="exclude", box=[50, 70, 520, 80])])
-            if j in (1, 5):
+            if j == reference or j in manual:
                 x = 140+dx
                 polygon = [[x,100], [x+30,100], [x+30,130], [x,130]]
                 hole = [[x+4,102], [x+8,102], [x+6,106]]
@@ -65,7 +69,7 @@ class LocatorTests(unittest.TestCase):
     def test_next_explains_agent_and_local_boundaries_on_resume(self):
         plan = Workflow(self.task).next()
         guidance = plan["annotation_guidance"]
-        for term in ("Agent", "本帧独立", "SAM", "排除区", "首尾", "组内和跨组", "locate_keys"):
+        for term in ("Agent", "本帧独立", "SAM", "排除区", "主参考帧", "组内和跨组", "reference_frame_id"):
             self.assertIn(term, guidance)
 
     def test_direct_review_before_score_and_reuse(self):
@@ -100,7 +104,8 @@ class LocatorTests(unittest.TestCase):
             result = Workflow(self.task).submit(1, hold=True)
         self.assertEqual(result["state"],"pending")
         report = result["reports"][0]["key_location"]
-        self.assertEqual(report, {"method":"D","located":5,"reviewed":1})
+        self.assertEqual(report, {"method":"D","located":5,"reviewed":1,"retried":1,"rescued":0,
+                                  "reference":{"frame_id":1, "source":self.names[0]}})
         resolved = read_region_request(Path(result["prepared"]) / self.path.name)
         self.assertEqual(resolved["key_weights"],draft["key_weights"])
         items = {(r["frame_id"],r["region_id"]):r for r in resolved["regions"]}
@@ -135,6 +140,8 @@ class LocatorTests(unittest.TestCase):
         self.assertEqual(sum(r["region_id"]=="text" for r in request["regions"]),4)
         scores = load(accepted/"scores_0001.json")
         self.assertIsNone(scores["frames"][2]["weighted_key_score"])
+        self.assertEqual(scores["frames"][2]["key_location"]["absent"], ["text"])
+        self.assertEqual(scores["frames"][2]["key_location"]["via"], {})
         self.assertEqual(scores["frames"][2]["exclusion_ids"],["rotor"])
         self.assertEqual(load(accepted/"key_matches_0001.json")["decisions"], decisions)
 
@@ -186,7 +193,8 @@ class LocatorTests(unittest.TestCase):
         second = [dict(r, frame_id=r["frame_id"]-1) for r in draft["regions"] if r["frame_id"] > 1]
         second.append(dict(frame_id=1, source=self.names[1], preview_size=[600,300],
                            region_type="key", region_id="text", box=[480,150,511,181]))
-        request = dict(burst_id=2, regions=second, locate_keys={"subject":"body","keys":["text"]})
+        request = dict(burst_id=2, regions=second, locate_keys={"subject":"body","keys":["text"],
+                                                              "reference_frame_id":1})
         replace_json(Path(plan["parts"][1]["request"]), request)
         with patch("ai_culling.workflow.score_burst",side_effect=AssertionError("premature score")):
             result = self.flow.submit(1)
@@ -220,6 +228,145 @@ class LocatorTests(unittest.TestCase):
         replace_json(path,answers)
         with self.assertRaisesRegex(ValueError,"不可改变"):
             self.flow.submit(1)
+
+    def badge_only(self, reference, manual=()):
+        draft = self.draft(reference=reference, manual=manual)
+        draft["locate_keys"]["keys"] = ["badge"]
+        draft["regions"] = [r for r in draft["regions"] if r["region_id"] != "text"]
+        del draft["key_weights"]["text"]
+        replace_json(self.path, draft)
+        return draft
+
+    def test_noncentral_reference_never_chains_or_uses_manual_neighbour(self):
+        def exclude_two(images, poses, frames, base, anchor, j, i):
+            calls.append((j, i))
+            if j == 1 and i in (3, 4):
+                return None, "低相关"
+            return _locate(images, poses, frames, base, anchor, j, i)
+
+        for manual in ((), (3,)):
+            calls = []
+            draft = self.badge_only(2, manual)
+            with patch("ai_culling.key_locator._locate", side_effect=exclude_two):
+                result = locate_keys(draft, self.names, self.work / "thumbnails", draft["locate_keys"])
+            self.assertEqual(result["reference"]["frame_id"], 2)
+            self.assertIn((1, 0), calls)
+            self.assertNotIn((3, 4), calls)
+            self.assertEqual((2, 3) in calls, not manual)
+            self.assertEqual([r["frame_id"] for r in result["review"]], [4, 5] if manual else [5])
+            self.assertEqual(len(result["retries"]), 0 if manual else 1)
+
+    def test_both_directions_retry_and_keep_sources_through_publish(self):
+        self.badge_only(3)
+        def miss_ends(images, poses, frames, base, anchor, j, i):
+            if j == 2 and i in (0, 4):
+                return None, "低相关"
+            return _locate(images, poses, frames, base, anchor, j, i)
+
+        with patch("ai_culling.key_locator._locate", side_effect=miss_ends):
+            held = self.flow.submit(1, hold=True)
+        self.assertEqual(held["state"], "pending")
+        info = held["reports"][0]["key_location"]
+        self.assertEqual((info["retried"], info["rescued"], info["reviewed"]), (2, 2, 0))
+        self.assertEqual(info["reference"], {"frame_id": 3, "source": self.names[2]})
+        preview = load(Path(held["prepared"]) / "check_0001" / "manifest.json")
+        self.assertEqual(preview["frames"][0]["key_location"]["via"]["badge"]["frame_id"], 2)
+        submitted = Workflow(self.task).publish(1)
+        matches = load(Path(submitted["accepted"]) / "key_matches_0001.json")
+        self.assertEqual([r["via"]["frame_id"] for r in matches["retries"]], [2, 4])
+        self.assertEqual(Workflow(self.task).finalize()["state"], "complete")
+        manifest = load(self.output / "manifest_0001.json")
+        scores = load(self.output / "scores_0001.json")
+        self.assertEqual(manifest["key_location"], info)
+        for i, row in enumerate(manifest["frames"]):
+            loc = row["key_location"]
+            self.assertEqual(loc, scores["frames"][i]["key_location"])
+            self.assertEqual(loc["is_reference"], i == 2)
+            self.assertEqual(loc["reference"], info["reference"])
+            source = {0: 1, 4: 3}.get(i)
+            via = {} if source is None else {"badge": {"source": self.names[source], "frame_id": source+1}}
+            self.assertEqual(loc["via"], via)
+            with Image.open(self.output / row["preview"]) as image:
+                embedded = read_score_metadata(image)
+                self.assertEqual(embedded["key_location"], loc)
+                exif = image.getexif()
+                self.assertIn("Reference", exif[270])
+                comment = exif.get_ifd(34665)[37510][8:].decode("utf-16be")
+                self.assertEqual(comment, embedded["summary"])
+                self.assertIn(self.names[2], comment)
+                self.assertEqual("主参考（本张）" in comment, i == 2)
+                self.assertEqual("邻帧重试" in comment, source is not None)
+                if source is not None:
+                    self.assertIn(self.names[source], comment)
+                    self.assertIn("badge", comment)
+
+    def test_reference_validation_precedes_sam(self):
+        draft = self.draft(sam=True)
+        rule = draft["locate_keys"]
+        with patch.object(self.flow, "_segment", side_effect=AssertionError("premature SAM")):
+            for value in (None, 0, True, 6, "1", 2):
+                if value is None:
+                    rule.pop("reference_frame_id")
+                else:
+                    rule["reference_frame_id"] = value
+                replace_json(self.path, draft)
+                with self.assertRaisesRegex(ValueError, "主参考帧|reference_frame_id"):
+                    self.flow.submit(1)
+
+    def test_two_frame_segment_can_choose_its_last_frame(self):
+        draft = self.badge_only(2)
+        draft["regions"] = [r for r in draft["regions"] if r["frame_id"] <= 2]
+        result = locate_keys(draft, self.names[:2], self.work / "thumbnails", draft["locate_keys"])
+        self.assertEqual(result["reference"], {"frame_id": 2, "source": self.names[1]})
+        self.assertEqual(result["retries"], [])
+        self.assertEqual(result["review"], [])
+        hit, = result["located"]
+        self.assertEqual(hit["frame_id"], 1)
+        self.assertAlmostEqual(hit["polygon"][0][0], 140, delta=1)
+
+    def test_legacy_cached_review_can_finish_without_guessing_a_reference(self):
+        draft = self.badge_only(1, manual=(2, 3, 4, 5))
+        del draft["locate_keys"]["reference_frame_id"]
+        missing = next(r for r in draft["regions"] if r["frame_id"] == 3 and r["region_id"] == "badge")
+        draft["regions"].remove(missing)
+        replace_json(self.path, draft)
+        data = json.dumps(["D1", self.names, draft, None], ensure_ascii=False, sort_keys=True)
+        cache = self.work / ("keys_0001_" + hashlib.sha256(data.encode()).hexdigest()[:24])
+        cache.mkdir()
+        row = {k: missing[k] for k in ("source", "frame_id", "region_id", "preview_size")}
+        replace_json(cache / "matches.json", {"method": "D", "located": [], "review": [row]})
+        replace_json(cache / "review.json", [dict(row, polygon=missing["polygon"])])
+        with patch("ai_culling.workflow_keys.locate_keys", side_effect=AssertionError("repeated D")):
+            result = self.flow.submit(1)
+        self.assertEqual(result["reports"][0]["key_location"], {"method":"D", "located":0, "reviewed":1})
+        self.assertNotIn("key_location", result["reports"][0]["frames"][0])
+
+    def test_reference_change_invalidates_review_cache(self):
+        draft = self.draft()
+        first = self.flow.submit(1)["key_reviews"][0]
+        draft["locate_keys"]["reference_frame_id"] = 5
+        replace_json(self.path, draft)
+        second = self.flow.submit(1)["key_reviews"][0]
+        self.assertNotEqual(first["review_file"], second["review_file"])
+        self.assertEqual(second["reference"]["source"], self.names[4])
+        self.assertEqual(second["retries"][0]["via"]["source"], self.names[3])
+
+    def test_high_score_waives_margin_but_not_tied_peak_or_boundary(self):
+        image = np.random.default_rng(5).integers(0, 256, (231, 231), dtype=np.uint8)
+        centre = np.array([115, 115])
+        wh = np.array([21, 21])
+        for first, second, where, expected in (
+            (.92, .91, 48, None), (.89, .85, 48, "多个相近候选"),
+            (.97, .97, 48, "多个相近候选"), (.99, .1, 96, "峰值贴边"),
+            (.69, .1, 48, "相关性低"),
+        ):
+            response = np.zeros((97, 97), np.float32)
+            response[48, where] = first
+            response[20, 20] = second
+            with patch("ai_culling.key_locator.cv2.matchTemplate", return_value=response):
+                hit, reason = _match(image, image, (centre, wh), wh, 0, centre)
+            self.assertEqual(reason, expected)
+            self.assertEqual(hit is None, bool(expected))
 
     def test_multiangle_peak_and_nonunique_rejection(self):
         src = np.random.default_rng(7).integers(0,256,size=(131,131),dtype=np.uint8)

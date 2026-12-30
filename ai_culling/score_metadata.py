@@ -159,6 +159,23 @@ def score_metadata(scores: dict, frame: dict, records: list[dict], burst_size: i
         group_number = f"{frame['subject_group']}/{frame['subject_group_count']}"
         description.append(f"Group {group_number}")
         comment.append(f"分组 {group_number}")
+    if "key_location" in frame:
+        # Export filenames only, just as for the original photo.
+        def basename(origin):
+            return {**origin, "source": Path(origin["source"]).name}
+
+        location = frame["key_location"]
+        ref = basename(location["reference"])
+        via = {k: basename(v) for k, v in location["via"].items()}
+        review["key_location"] = {**location, "reference": ref, "via": via}
+        label = f"#{ref['frame_id']} {ref['source']}"
+        comment.append(("主参考（本张） " if location["is_reference"] else "主参考 ") + label)
+        description.append(("Reference (self) " if location["is_reference"] else "Reference ") + label)
+        if via:
+            neighbor = next(iter(via.values()))
+            line = f"#{neighbor['frame_id']} {neighbor['source']} ({', '.join(via)})"
+            comment.append("邻帧重试 " + line)
+            description.append("Retry via " + line)
     summary = "\n".join(comment)
     details = ["Tenengrad"]
     regions = []

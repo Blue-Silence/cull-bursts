@@ -7,7 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from .archives import new_folder, new_zip
-from .key_locator import locate_keys
+from .key_locator import locate_keys, validate_rule
 from .regions import group_regions, read_region_request, raster_regions
 from .workflow_exports import load, save
 
@@ -18,6 +18,30 @@ class Located:
     masks: Path | None
     report: dict
     additions: list[dict]
+
+    def annotate(self, scores: dict) -> None:
+        """Attach provenance to scores, never to the geometry consumed by the scorer."""
+        report = self.report
+        info = scores["key_location"] = {
+            "method": "D", "located": len(report["located"]), "reviewed": len(report["review"]),
+        }
+        if "reference" not in report:  # Existing dual-reference review cache.
+            return
+        reference = report["reference"]
+        rescued = [r for r in report["retries"] if not r["retry_error"]]
+        info.update(reference=reference, retried=len(report["retries"]), rescued=len(rescued))
+        rows = {}
+        for frame in scores["frames"]:
+            n = frame["frame_id"]
+            rows[n] = frame["key_location"] = {
+                "reference": reference, "is_reference": n == reference["frame_id"], "via": {},
+            }
+        rows[reference["frame_id"]]["template_keys"] = report["rule"]["keys"]
+        for r in rescued:
+            rows[r["frame_id"]]["via"][r["region_id"]] = r["via"]
+        for r in report.get("decisions", []):
+            kind = "absent" if r.get("absent") else "reviewed"
+            rows[r["frame_id"]].setdefault(kind, []).append(r["region_id"])
 
     def snapshot(self, folder: Path, number: int) -> Path:
         """Snapshot the resolved geometry, never an editable review or an unresolved candidate."""
@@ -79,10 +103,15 @@ def prepare_keys(work, groups, number, request, checkpoint, segment):
         if checkpoint.is_file():
             stat = checkpoint.stat()
             weights.extend((stat.st_size, stat.st_mtime_ns))
-    data = json.dumps(["D1", names, request, weights], ensure_ascii=False, sort_keys=True, allow_nan=False)
+    # A pre-upgrade review can finish with its original cached results. Never
+    # silently pick one of the endpoints for a new request.
+    legacy = isinstance(rule, dict) and set(rule) == {"subject", "keys"}
+    data = json.dumps(["D1" if legacy else "D2", names, request, weights],
+                      ensure_ascii=False, sort_keys=True, allow_nan=False)
     digest = hashlib.sha256(data.encode("utf-8")).hexdigest()[:24]
     cache = work / f"keys_{number:04d}_{digest}"
     if not cache.exists():
+        validate_rule(draft, names, rule)
         with new_folder(cache) as temp:
             resolved = draft
             if sam:
@@ -103,8 +132,13 @@ def prepare_keys(work, groups, number, request, checkpoint, segment):
         fixes, remaining = _corrections(report["review"], answers)
         if remaining:
             return None, {"burst_id": number, "method": "D", "review_file": str(path),
-                          "located": len(additions), "review": remaining}
+                          "located": len(additions), "review": remaining,
+                          "reference": report.get("reference"), "retries": report.get("retries", [])}
         report["decisions"] = answers
         additions.extend(fixes)
+    if "reference" in report:
+        # A successful retry should not move the feature to the end of the K labels.
+        order = {key: i for i, key in enumerate(rule["keys"])}
+        additions.sort(key=lambda r: (r["frame_id"], order[r["region_id"]]))
     report["rule"] = rule
     return Located(draft, cache / "masks.zip" if sam else None, report, additions), None

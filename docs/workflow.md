@@ -50,13 +50,13 @@ $out = '..\flight_score_photos'
 
 ### 逐帧独立标注
 
-**所有 Agent 必须逐张打开目标图像，依据本帧独立判断自己负责的位置和边界。** 本规则适用于组内、跨段、跨组和返工。首帧、尾帧须分别标注，不能用一端生成另一端。
+**所有 Agent 必须逐张打开目标图像，依据本帧独立判断自己负责的位置和边界。** 本规则适用于组内、跨段、跨组和返工。主参考帧的特征和失败后的补标也遵守本规则。
 
 | 任务 | 坐标来源 |
 | --- | --- |
 | SAM 主体粗框、前背景点和裁切范围 | Agent 查看当前帧，独立确定可见范围 |
-| Direct 的 General、Key、排除区、并集和孔洞 | Agent 依据本帧真实边界绘制，包含首尾参考特征 |
-| 首尾均可辨的稳定特征在中间帧的位置 | 交由工作流内置的本地 D 算法定位。草稿留空，不写推测坐标 |
+| Direct 的 General、Key、排除区、并集和孔洞 | Agent 依据本帧真实边界绘制，包含主参考帧的特征 |
+| 稳定特征在其他帧的位置 | 交由工作流内置的本地 D 算法定位。草稿留空，不写推测坐标 |
 | D 失败项 | Agent 逐项打开该帧 `preview`，独立补标或确认不可见。无法读图先解决访问问题 |
 
 可跨帧复用语义信息、特征定义、区域 ID 和权重。Agent 不得复制其他帧的坐标，也不得通过平移、缩放、旋转、仿射变换、插值等方式预测或批量生成坐标。用脚本或外部工具套框后再抽查也违反本规则。同一帧的显示坐标可换算到其 `preview_size`。同一帧已确认的结果可在续跑时复用。
@@ -79,33 +79,36 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 
 默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，Agent 选片不填 `track_to`。SAM 只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名、EXIF 和 XMP。
 
-### 首尾定位与复核
+### 单参考定位与复核
 
-同一主体连续可见的分段，Agent 默认采用 D 做局部定位。每段至少三帧，每帧都给出同名 General 和必要的排除区。Agent 在两端分别独立圈出同一特征，特别注意小字、尾标与相邻舷窗。两端若同向偏移，即使模板匹配一致，也可能整段选错。
+同一主体连续可见且有稳定特征时，默认使用 D。Agent 逐张看过照片，完成手工补切后，**在每段内自主选择一张清晰、重要特征可见、姿态有代表性的主参考帧**。条件相近时优先靠近序列中间，允许选首张或末张。不能按固定序号选，也无需预先运行锐度评分。参考身份不加分。
 
-在 `workflow submit` 的 JSON 草稿顶层声明要补齐的 ID，例如 `"locate_keys":{"subject":"body","keys":["badge"]}`。这是工作流专用字段。下例仅演示结构，三帧的主体框各自独立标注，第 2 帧的徽标由 D 定位。已有的中间帧 Key 优先，未列出的 ID 不会补齐。
+在 `workflow submit` 的 JSON 草稿顶层写 `locate_keys`。`reference_frame_id` 取本轮 `next` 返回的段内帧号，从 1 开始。每段至少两帧，每帧独立标注主体和必要的排除区。仅在主参考帧标注要交给 D 的特征。已独立标注的其他帧 Key 始终优先。没有列入 `keys` 的部位不会自动补齐。
+
+下例中，Agent 选了本段第 2 帧 B.JPG，D 分别在 A.JPG 与 C.JPG 找徽标。示例数字仅演示输入结构。
 
 ```json
 {
   "burst_id": 1,
-  "locate_keys": {"subject": "body", "keys": ["badge"]},
+  "locate_keys": {"subject": "body", "keys": ["badge"], "reference_frame_id": 2},
   "key_weights": {"badge": 1},
   "regions": [
     {"frame_id": 1, "source": "A.JPG", "region_id": "body", "region_type": "general", "preview_size": [1536,1024], "sam31": {"text": "helicopter", "box": [100,210,1420,840]}},
-    {"frame_id": 1, "source": "A.JPG", "region_id": "badge", "region_type": "key", "preview_size": [1536,1024], "box": [900,530,933,563]},
     {"frame_id": 2, "source": "B.JPG", "region_id": "body", "region_type": "general", "preview_size": [1536,1024], "sam31": {"text": "helicopter", "box": [121,201,1447,826]}},
-    {"frame_id": 3, "source": "C.JPG", "region_id": "body", "region_type": "general", "preview_size": [1536,1024], "sam31": {"text": "helicopter", "box": [108,217,1432,855]}},
-    {"frame_id": 3, "source": "C.JPG", "region_id": "badge", "region_type": "key", "preview_size": [1536,1024], "box": [909,543,942,576]}
+    {"frame_id": 2, "source": "B.JPG", "region_id": "badge", "region_type": "key", "preview_size": [1536,1024], "box": [918,521,951,554]},
+    {"frame_id": 3, "source": "C.JPG", "region_id": "body", "region_type": "general", "preview_size": [1536,1024], "sam31": {"text": "helicopter", "box": [108,217,1432,855]}}
   ]
 }
 ```
 
-- `subject` 指定 SAM 蒙版或带 `preview_size` 的 Direct General。两端的 Key 须为同类型 Direct 矩形或多边形，带真实缩略图尺寸，外接宽高至少 7 px，完整位于画内。中间帧可手动指定。对于只出现几帧、已知中途不可见或不适合匹配的特征，逐张标注并从 `keys` 列表移除。保留原来的权重、并集、挖孔、排除区和单独使用 SAM 的 Key。
-- 以下变换仅在本地算法内部执行。D 用主体蒙版分位中心和内部像素的主轴估计位移及转动。排除线不影响位置估计。首尾模板各在估计角的 ±3° 内试 5 个方向，搜索中心横纵各可移动 24 个缩略图像素。每个部位逐帧独立匹配。矩形宽高在首尾间插值，多边形和孔洞随较近一端的模板一起变换。只有可靠的位置才交给全分辨率评分。
-- 若出现弱匹配、多峰、贴边、两端位置不一致或主体轴不明确，`submit` 正常返回 JSON，`state` 为 `key_review`。这次提交不会评分、创建待发布版本或发布任何一段。查看 `key_reviews[].review` 的照片、特征、原因和 `preview`。Agent 逐项查看目标帧并独立重标，禁止回退 A 或使用其他定位方案。
+- `subject` 指定每张同名的 SAM 或 Direct General。主参考的每个模板须为带实际 `preview_size` 的 Direct Key 矩形或多边形，完整位于画内，外接宽高至少 7 px。孔洞随多边形一起转动。遮挡、独立运动、明显形变或不稳定的部位不列入 `keys`，按本帧情况独立标注。单张、无可靠主轴或无合适参考时仍可使用显式选区，包括并集、孔洞和独立 SAM Key。
+- D 先用排除前的主体蒙版估计分位中心与主轴转角，逐张独立搜索。固定模板尺寸，在估计角 ±3° 内试 5 个方向，横纵各搜索 ±48 个预览像素。灰度归一化相关系数低于 0.70、纹理不足、峰值贴边、无效几何或主轴不明确均拒绝。低于 0.90 时须比其他位置高至少 0.07。达到 0.90 时采用唯一最高峰，数值并列仍交复核。系数不是正确概率。
+- 对失败特征，D 只允许重试一次。目标在参考帧之前就用后一张，在其之后就用前一张。该邻帧的同一特征必须由主参考直接匹配成功。用邻帧的实际图案和位置、两张各自的主体姿态按相同规则重新搜索。手标、补标、重试结果均不向外传递。不会跨段重试，也不会再次运行 SAM。
+- 仍未解决时，`submit` 返回 `state: key_review`，整组暂不评分、建立待发布版本或导出。查看 `key_reviews[].review` 的照片、特征、原因与 `preview`。Agent 仅查看目标帧独立重标，不自行添加其他匹配、跟踪或坐标推算步骤。
 - 每个 `review_file` 是只含失败项的 JSON 数组。保留条目顺序、`source`、`frame_id`、`region_id`、`preview_size`，直接在对应条目增加 `"box":[923,522,956,555]`、`polygon`（可带 `holes`）或 `union`。确认该处不可见时增加 `"absent":true`，如实保留缺项。空条目继续等待复核，删除条目不能跳过复核。
-- 只改复核文件，原样再次执行 `submit`（保留 `--checkpoint`、`--hold`、`--replace` 等）。同一草稿、分段与权重的蒙版及定位结果保存在 `work` 下的 `keys_...` 目录。部分填完也可以重交查看剩余项。`key_review` 是本次提交的返回值，进度仍停在原处，重启后可用相同提交找回复核路径。更改首尾标注、补切或更换模型后应按新结果复核。
-- 通过后，`reports[].key_location` 记录自动定位和复核数量，快照中保存 `key_matches_XXXX.json` 及完整区域请求。无 `locate_keys` 的草稿与已有蒙版 ZIP 沿用显式标注，原有留空含义不变。独立工具使用解析后的完整请求或蒙版包。
+- 只改复核文件，原样再次执行 `submit`（保留 `--checkpoint`、`--hold`、`--replace` 等）。同一草稿、分段与权重的蒙版及定位结果保存在 `work` 下的 `keys_...` 目录。部分填完也可以重交查看剩余项。`key_review` 是本次提交的返回值，进度仍停在原处，重启后可用相同提交找回复核路径。更换主参考帧、调整草稿、补切或更换模型后应按新结果复核。
+- 通过后，`reports[].key_location` 记录主参考、自动成功总数 `located`（含重试成功）、重试数 `retried`、重试成功数 `rescued` 和最终需复核数 `reviewed`。快照中保存 `key_matches_XXXX.json` 及完整区域请求。每张评分图左上角显示主参考文件名并标出参考帧本身。粉色框对应邻帧重试成功的特征，旁注来源文件名。评分 JSON、图片清单和图片 XMP 的逐帧 `key_location` 保留参考信息与按特征 ID 索引的 `via`，全尺寸 EXIF 摘要同步显示来源。主体补切后仍指向原分段中的真实参考帧。
+- 无 `locate_keys` 的草稿与已有蒙版 ZIP 沿用显式标注。旧双参考草稿若仍有完全匹配的定位缓存，可原样提交完成复核。旧草稿无缓存时须看图选择主参考，填入 `reference_frame_id`，只保留经独立确认的显式特征。既有快照无需重算。
 
 ### 旧草稿偏移提示
 

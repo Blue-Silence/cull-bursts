@@ -14,7 +14,7 @@ from .previews import (DEFAULT_MAX_SIDE, REVIEW_QUALITY, THUMBNAIL_QUALITY,
                        Preview, encode_preview, load_preview, review_filenames)
 from .rankings import with_rankings
 from .regions import Box, Size, group_regions, prepare_regions
-from .score_labels import draw_scores, ranked_frames
+from .score_labels import REFERENCE, RETRY, draw_scores, ranked_frames, region_color
 from .score_metadata import score_metadata
 
 COLORS = {"general": "#47E5FF", "key": "#FFBD38"}
@@ -32,7 +32,8 @@ def _outlines(mask: Image.Image, box: Box) -> list[list[tuple[int, int]]]:
 
 
 def _draw_outlines(
-    image: Image.Image, oriented_size: Size, records: list[dict], details: dict[str, Image.Image]
+    image: Image.Image, oriented_size: Size, records: list[dict], details: dict[str, Image.Image],
+    location: dict | None = None,
 ) -> None:
     """Project native regions to the actual display size. Draw key regions last."""
     w, h = image.size
@@ -43,7 +44,7 @@ def _draw_outlines(
     counters = {"general": 0, "key": 0}
     for record in sorted(records, key=lambda r: r["region_type"] == "key"):
         kind = record["region_type"]
-        color = COLORS[kind]
+        color = region_color(record, COLORS, location)
         counters[kind] += 1
         tag = kind[0].upper() + str(counters[kind])
         left, top, right, bottom = record["source_box"]
@@ -140,7 +141,8 @@ def _render_previews(
             image, size, orientation = load_preview(root, name, max_side)
             oriented = size[::-1] if orientation in (5, 6, 7, 8) else size
             records, details = prepare_regions(requests, oriented)
-            _draw_outlines(image, oriented, records, details)
+            location = ranked[index].get("key_location") if scores is not None else None
+            _draw_outlines(image, oriented, records, details, location)
             metadata = None
             if scores is None:
                 _plain_labels(image, records)
@@ -189,7 +191,9 @@ def _preview_entries(
         if header["format"] == "JPEG":
             header.update(jpeg_quality=REVIEW_QUALITY if max_side is None else THUMBNAIL_QUALITY,
                           jpeg_subsampling="4:4:4")
-        for key in ("batch_id", "subject_split", "subject_groups"):
+        if "reference" in scores.get("key_location", {}):
+            header["colors"] = dict(COLORS, reference=REFERENCE, retry=RETRY)
+        for key in ("batch_id", "subject_split", "subject_groups", "key_location"):
             if key in scores:
                 header[key] = scores[key]
         if len(scores.get("subject_groups", [])) > 1:
@@ -204,7 +208,7 @@ def _preview_entries(
                     info[key] = row[key]
                 for key in ("subject_group", "subject_match", "aesthetic_score", "aesthetic_reason",
                              "final_group_id", "group_name", "final_group_size", "version", "piece",
-                             "exclusion_ids", "empty_regions"):
+                             "exclusion_ids", "empty_regions", "key_location"):
                     if key in row:
                         info[key] = row[key]
             yield p.filename, p.data, info

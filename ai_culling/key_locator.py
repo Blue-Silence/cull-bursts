@@ -1,4 +1,4 @@
-"""Independent two-endpoint localisation of Direct keys (method D)."""
+"""Single-reference localisation with one non-chaining neighbour retry (method D)."""
 
 import io
 import math
@@ -64,7 +64,7 @@ def _rotation(degrees):
 def _anchor(item, size):
     if (item.get("region_type") != "key" or item.get("preview_size") != size
             or not ("box" in item or "polygon" in item)):
-        raise ValueError("首尾定位点须为带 preview_size 的 Direct Key 矩形或多边形")
+        raise ValueError("主参考特征须为带 preview_size 的 Direct Key 矩形或多边形")
     records, _ = raster_regions([item], tuple(size))
     x, y, r, b = records[0]["source_box"]
     if records[0]["clipped"] or min(r-x, b-y) < 7:
@@ -76,7 +76,7 @@ def _match(image, endpoint, anchor, wh, degrees, centre):
     """Search five angles. Competing angles at the same position count as one peak."""
     w, h = wh
     x, y = np.rint(centre).astype(int)
-    radius = 24
+    radius = 48
     left, top = max(0, x-radius-w//2), max(0, y-radius-h//2)
     right, bottom = min(image.shape[1], x+radius+w//2+1), min(image.shape[0], y+radius+h//2+1)
     if right-left < w+2 or bottom-top < h+2:
@@ -102,52 +102,41 @@ def _match(image, endpoint, anchor, wh, degrees, centre):
         return None, "峰值贴边"
     d = max(4, round(.2*min(w, h)))
     best[max(0,v-d):v+d+1, max(0,u-d):u+d+1] = -1
-    if peak - best.max() < .07:
+    # High correlation waives the ordinary margin, but identical peaks have
+    # no unique winner. Never use OpenCV's scan order to choose a repeated tile.
+    gap = peak - float(best.max())
+    if gap <= 1e-6 or (peak < .90 and gap < .07):
         return None, "多个相近候选"
     angle = angles[int(np.argmax([r[v, u] for r in responses]))]
     return (np.array([left+w//2+u, top+h//2+v]), angle), None
 
 
-def _locate(images, poses, frames, endpoints, anchors, i):
-    if any(a is None for a in anchors):
-        return None, "首尾模板过小或超出画面"
-    if any(images[k].shape != images[i].shape for k in (0, -1)):
-        return None, "首尾与当前帧缩略图尺寸不一致"
-    if any(poses[k] is None for k in (0, i, -1)):
+def _locate(images, poses, frames, base, anchor, j, i):
+    """Match one source directly to the target, without extrapolating a trajectory."""
+    if anchor is None:
+        return None, "模板过小或超出画面"
+    if images[j].shape != images[i].shape:
+        return None, "参考与当前帧缩略图尺寸不一致"
+    if poses[j] is None or poses[i] is None:
         return None, "主体缺失或主轴不明确"
-    t = i / (len(images)-1)
     centre, direction = poses[i]
-    estimate = centre.copy()
-    turns = []
-    for j, weight, anchor in zip((0, -1), (1-t, t), anchors):
-        start, angle = poses[j]
-        turn = (direction-angle+90) % 180 - 90
-        estimate += weight * (_rotation(turn) @ (anchor[0]-start))
-        turns.append(turn)
-    dims = (1-t)*anchors[0][1] + t*anchors[1][1]
-    wh = (2*np.rint((dims-1)/2)+1).astype(int)
-    hits = []
-    for j, anchor, angle in zip((0, -1), anchors, turns):
-        hit, reason = _match(images[i], images[j], anchor, wh, angle, estimate)
-        if reason:
-            return None, reason
-        hits.append(hit)
-    if np.linalg.norm(hits[0][0]-hits[1][0]) > 4:
-        return None, "首尾模板定位不一致"
-    found = (hits[0][0]+hits[1][0])/2
-    j = 0 if t <= .5 else 1
-    base = endpoints[j]
+    start, angle = poses[j]
+    turn = (direction - angle + 90) % 180 - 90
+    origin, dims = anchor
+    estimate = centre + _rotation(turn) @ (origin - start)
+    wh = (2 * np.rint((dims - 1) / 2) + 1).astype(int)
+    hit, reason = _match(images[i], images[j], anchor, wh, turn, estimate)
+    if reason:
+        return None, reason
+    found, angle = hit
     if "box" in base:
-        size = np.rint(dims).astype(int)
-        left = np.floor(found-(size-1)/2+.5).astype(int)
-        shape = {"box": [*left.tolist(), *(left+size).tolist()]}
+        left = np.floor(found - (dims - 1) / 2 + .5).astype(int)
+        shape = {"box": [*left.tolist(), *(left + dims).tolist()]}
     else:
-        # Keep a real outline and its holes together, even for unequal vertex counts.
-        origin, extent = anchors[j]
-        transform = _rotation(hits[j][1]) @ np.diag(dims/extent)
+        transform = _rotation(angle)
 
         def ring(points):
-            return np.rint((np.asarray(points)-origin) @ transform.T + found).astype(int).tolist()
+            return np.rint((np.asarray(points) - origin) @ transform.T + found).astype(int).tolist()
 
         shape = {"polygon": ring(base["polygon"])}
         if "holes" in base:
@@ -164,28 +153,39 @@ def _locate(images, poses, frames, endpoints, anchors, i):
     return item, None
 
 
-def locate_keys(request: dict, names: list[str], thumbnails: Path, rule: dict) -> dict:
-    """Only fill explicitly requested gaps. Failed matches never supply scoring geometry."""
-    if not isinstance(rule, dict) or set(rule) != {"subject", "keys"}:
-        raise ValueError("locate_keys 需要 subject 和 keys")
-    subject, keys = rule["subject"], rule["keys"]
-    if (not isinstance(subject, str) or not isinstance(keys, list) or not keys
+def validate_rule(request: dict, names: list[str], rule: dict) -> None:
+    """Validate the segment-local reference before starting optional SAM inference."""
+    if not isinstance(rule, dict) or set(rule) != {"subject", "keys", "reference_frame_id"}:
+        raise ValueError("locate_keys 需要 subject、keys 和 reference_frame_id，请看图选择本段的一张主参考帧")
+    subject, keys, ref = rule["subject"], rule["keys"], rule["reference_frame_id"]
+    if (not isinstance(subject, str) or not subject.strip() or not isinstance(keys, list) or not keys
             or not all(isinstance(k, str) and k.strip() for k in keys)
-            or subject in keys or len(set(keys)) != len(keys) or len(names) < 3):
-        raise ValueError("定位需要至少三帧、一个主体 ID 和不重复的 Key ID")
+            or subject in keys or len(set(keys)) != len(keys) or len(names) < 2):
+        raise ValueError("定位需要至少两帧、一个主体 ID 和不重复的 Key ID")
+    if type(ref) is not int or not 1 <= ref <= len(names):
+        raise ValueError("reference_frame_id 必须是从 1 开始的本段帧号")
+    selected = {r["region_id"]: r for r in request["regions"] if r["frame_id"] == ref}
+    for key in keys:
+        r = selected.get(key, {})
+        if r.get("region_type") != "key" or not ("box" in r or "polygon" in r):
+            raise ValueError(f"主参考帧缺少 Direct Key 矩形或多边形：{key}")
+
+
+def locate_keys(request: dict, names: list[str], thumbnails: Path, rule: dict) -> dict:
+    """Only fill requested gaps. Manual keys always win, including on retry."""
+    validate_rule(request, names, rule)
+    subject, keys = rule["subject"], rule["keys"]
+    ref = rule["reference_frame_id"] - 1
     manifest = load(thumbnails / "manifest.json")["frames"]
     lookup = {f["source"]: f for f in manifest}
     if len(lookup) != len(manifest) or not set(names) <= lookup.keys():
         raise ValueError("无法按 source 唯一确定定位缩略图")
     frames = [lookup[name] for name in names]
     items = {(a["frame_id"], a["region_id"]): a for a in request["regions"]}
-    pairs = {}
+    templates = {}
     for key in keys:
-        ends = [items.get((j, key), {}) for j in (1, len(names))]
-        anchors = [_anchor(a, f["preview_size"]) for a, f in zip(ends, (frames[0], frames[-1]))]
-        if ("box" in ends[0]) != ("box" in ends[1]):
-            raise ValueError(f"{key} 的首尾几何类型不一致")
-        pairs[key] = ends, anchors
+        base = items[ref + 1, key]
+        templates[key] = base, _anchor(base, frames[ref]["preview_size"])
 
     images, poses, paths = [], [], []
     for n, f in enumerate(frames, 1):
@@ -202,17 +202,38 @@ def locate_keys(request: dict, names: list[str], thumbnails: Path, rule: dict) -
         paths.append(str(path))
         images.append(gray)
 
-    result = {"method": "D", "located": [], "review": []}
-    for i, f in enumerate(frames[1:-1], 1):
-        for key, (ends, anchors) in pairs.items():
-            if (i+1, key) in items:
-                if items[i+1, key].get("region_type") != "key":
+    reference = {"frame_id": ref + 1, "source": names[ref]}
+    result = {"method": "D", "reference": reference, "located": [], "review": [], "retries": []}
+    # Always try the same reference first. Only these direct hits can supply a retry.
+    direct, failures = {}, {}
+    for i in range(len(frames)):
+        if i == ref:
+            continue
+        for key, (base, anchor) in templates.items():
+            if (i + 1, key) in items:
+                if items[i + 1, key].get("region_type") != "key":
                     raise ValueError(f"{key} 必须是 Key")
                 continue
-            item, reason = _locate(images, poses, frames, ends, anchors, i)
+            item, reason = _locate(images, poses, frames, base, anchor, ref, i)
             if reason:
-                result["review"].append(dict(frame_id=i+1, source=f["source"], region_id=key,
-                                             preview_size=f["preview_size"], preview=paths[i], reason=reason))
+                failures[i, key] = reason
             else:
+                direct[i, key] = item
                 result["located"].append(item)
+
+    for (i, key), reason in failures.items():
+        j = i + 1 if i < ref else i - 1
+        row = dict(frame_id=i + 1, source=names[i], region_id=key)
+        if (j, key) in direct:
+            base = direct[j, key]
+            anchor = _anchor(base, frames[j]["preview_size"])
+            item, retry_error = _locate(images, poses, frames, base, anchor, j, i)
+            via = {"frame_id": j + 1, "source": names[j]}
+            result["retries"].append(dict(row, via=via, primary_error=reason, retry_error=retry_error))
+            if not retry_error:
+                result["located"].append(item)
+                continue
+            reason = f"主参考：{reason}，相邻帧 {names[j]}：{retry_error}"
+        result["review"].append(dict(row, preview_size=frames[i]["preview_size"],
+                                     preview=paths[i], reason=reason))
     return result

@@ -16,6 +16,17 @@ from .regions import Box, Size
 DARK = "#0C1926"
 WHITE = "#FAFCFF"
 MUTED = "#B8CAD9"
+REFERENCE = "#55F3DC"
+RETRY = "#FF779B"
+
+
+def region_color(record, colors, location):
+    key = record["region_id"]
+    if location and key in location["via"]:
+        return RETRY
+    if location and key in location.get("template_keys", ()):
+        return REFERENCE
+    return colors[record["region_type"]]
 
 
 def ranked_frames(scores: dict, burst_id: int, items: list) -> dict[int, dict]:
@@ -116,7 +127,19 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
         required = max(required, round(label.getlength("组名" if cn else "Group")
                                        + title.getlength(group_name) + 3 * pad))
     width = min(w - 2 * left, max(required, unit * 17))
-    extra = round(unit * 1.4) if group_name else 0
+    location = frame.get("key_location")
+    sources = []
+    if location:
+        if location["is_reference"]:
+            caption = "本张为主参考" if cn else "This reference"
+        else:
+            caption = "主参考" if cn else "Reference"
+        sources.append((caption, location["reference"], REFERENCE))
+        if location["via"]:
+            # All retried keys on a frame use the same inward neighbour.
+            sources.append(("邻帧重试" if cn else "Retry via", next(iter(location["via"].values())), RETRY))
+    step = round(unit * 1.4)
+    extra = step * (int(bool(group_name)) + len(sources))
     height = round(unit * (7.15 + (len(labels) - 3) * 1.62)) + extra
     if width < required or height + left > h:
         return None
@@ -131,9 +154,23 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     draw.text((x, y), name, WHITE, font=name_font, anchor="lm")
     draw.text((right, y), scope, MUTED, font=label, anchor="rm")
     if group_name:
-        y += extra
+        y += step
         draw.text((x, y), "组名" if cn else "Group", MUTED, font=label, anchor="lm")
         draw.text((right, y), group_name, WHITE, font=title, anchor="rm")
+    for caption, origin, color in sources:
+        y += step
+        text = Path(origin["source"]).name
+        face = small if text.isascii() else cn
+        if not face or not text.isprintable():
+            text, face = f"#{origin['frame_id']}", small
+        available = right - x - label.getlength(caption) - pad
+        if face.getlength(text) > available:
+            prefix = f"#{origin['frame_id']} ..."
+            while text and face.getlength(prefix + text) > available:
+                text = text[1:]
+            text = prefix + text
+        draw.text((x, y), caption, color, font=label, anchor="lm")
+        draw.text((right, y), text, color, font=face, anchor="rm")
     y = left + extra + round(unit * 1.95)
     draw.line((x, y, right, y), fill="#425364", width=max(1, unit // 20))
     for i, color in enumerate(accents):
@@ -224,7 +261,7 @@ def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: di
         box, anchor, end = _place(record, image.size, width, height, unit, grid, occupied)
         record.update(label_box=box, anchor=anchor)
         occupied.append(box)
-        color = colors[record["region_type"]]
+        color = region_color(record, colors, frame.get("key_location"))
         line = min(4, max(1, round(unit / 10)))
         draw.line((anchor, end), fill=DARK, width=line + 2)
         draw.line((anchor, end), fill=color, width=line)

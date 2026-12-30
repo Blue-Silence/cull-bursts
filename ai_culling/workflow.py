@@ -30,9 +30,11 @@ from .workflow_keys import Located, prepare_keys
 
 _ANNOTATION_GUIDANCE = (
     "Agent 必须逐张打开 preview，依据本帧独立标注所有位置和边界，包括 SAM 粗框与点、"
-    "裁切框、Direct 选区、排除区和分别标注的首尾特征。可复用语义、特征定义、ID 和权重。"
+    "裁切框、Direct 选区和排除区。多帧分段中有稳定可比的特征时，选一张清晰、特征完整、姿态有代表性的主参考帧，条件相近时优先靠近中间。"
+    "用 locate_keys.reference_frame_id 指定段内帧号（从 1 开始），仅在主参考帧标注待定位的 Key。"
+    "可复用语义、特征定义、ID 和权重。"
     "组内和跨组均禁止复制、变换、插值或批量推算坐标。跨帧定位只用本地 D（locate_keys），"
-    "失败时逐项看本帧独立补标。"
+    "D 可用直接匹配成功的相邻帧重试一次，仍失败时逐项看本帧独立补标。"
 )
 
 
@@ -107,7 +109,7 @@ def _summary(report: dict) -> dict:
         summary = {key: row[key] for key in ("frame_id", "source", "aesthetic_score",
                                              "weighted_key_score", "ranks")}
         summary.update({k: row[k] for k in ("group_name", "final_group_id", "final_group_size",
-                                              "version", "piece", "exclusion_ids", "empty_regions") if k in row})
+                                              "version", "piece", "exclusion_ids", "empty_regions", "key_location") if k in row})
         summary["subject_group"] = row.get("subject_group", 1)
         for kind in ("general", "key"):
             summary[kind + "_tenengrad"] = (row[kind + "_sharpness"] or {}).get("tenengrad")
@@ -295,8 +297,7 @@ class Workflow:
         report = keep_boundaries(report, cuts)
         report["batch_id"] = self.batch
         if located:
-            report["key_location"] = {"method": "D", "located": len(located.report["located"]),
-                                      "reviewed": len(located.report["review"])}
+            located.annotate(report)
         _save(folder / f"scores_{number:04d}.json", report)
         summary = _summary(report)
         if check:
@@ -491,6 +492,7 @@ class Workflow:
                 item, source = next(expected, ({}, None))
                 if (source != name or score["source"] != name or frame["source"] != name
                         or score["frame_id"] != i or frame["index"] != i
+                        or score.get("key_location") != frame.get("key_location")
                         or any(score[k] != item[k] or frame[k] != item[k]
                                for k in ("group_name", "final_group_id", "final_group_size"))):
                     raise ValueError(f"评分图与分组不符：{name}")

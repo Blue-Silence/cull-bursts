@@ -73,6 +73,28 @@ class SegmentationTests(unittest.TestCase):
         self.assertEqual(result["key_sharpness"]["pixels"], 400)
         self.assertEqual(result["general_sharpness"]["pixels"], 6000)
 
+    def test_sparse_extremities_do_not_rescale_subject_or_change_native_masks(self):
+        regions = [dict(self.seed, frame_id=i, source=name,
+                        sam31={"box": [0, 0, 30, 50], "padding": 0})
+                   for i, name in enumerate(self.groups[0], 1)]
+        masks = []
+        for top in (0, 22):
+            mask = Image.new("1", (60, 100))
+            mask.paste(1, (5, 35, 55, 75))
+            mask.paste(1, (30, top, 31, 35))
+            masks.append(mask)
+        jobs, direct = self.plan(*regions)
+        self.assertEqual([j.sources for j in jobs], [[name] for name in self.groups[0]])
+        write_masks(self.out, self.root, 1, jobs, direct, lambda *_: [masks.pop(0)])
+        request = read_region_request(self.out)
+        report = score_burst(self.root, self.groups, **request, min_subject_similarity=.8)
+        a, b = report["frames"]
+        self.assertGreater(b["subject_match"]["shape"], .95)
+        self.assertEqual(a["general_sharpness"]["pixels"], 2035)
+        self.assertEqual(b["general_sharpness"]["pixels"], 2013)
+        self.assertEqual(a["region_scores"][0]["source_box"][1], 0)
+        self.assertEqual(b["region_scores"][0]["source_box"][1], 22)
+
     def test_mixed_bundle_reuses_native_pixels_previews_crops_and_scores(self):
         folders = []
 
@@ -236,11 +258,55 @@ class AdapterTests(unittest.TestCase):
         self.model.reset_state.assert_called_once_with(self.model.init_state.return_value)
 
     def test_single_point_prompt_does_not_propagate(self):
+        self.model.init_state.return_value = {}
         self.model.add_prompt.return_value = (0, {"out_obj_ids": [1], "out_binary_masks": [self.left]})
         [result] = self.predict(self.folder, {"points": [[0.2, 0.3]], "point_labels": [1],
                                             "obj_id": 1, "rel_coordinates": True}, 1)
         self.assertTrue(np.array_equal(result, self.left))
+        self.assertEqual(self.model.init_state.return_value["cached_frame_outputs"], {0: {}})
         self.model.propagate_in_video.assert_not_called()
+
+    def test_empty_exemplar_retries_same_box_as_corners_in_fresh_state(self):
+        first, second = {"session": 1}, {"session": 2}
+        self.model.init_state.side_effect = [first, second]
+        self.model.add_prompt.side_effect = [
+            (0, {"out_obj_ids": [], "out_binary_masks": np.zeros((0, 10, 20), bool)}),
+            (0, {"out_obj_ids": [1], "out_binary_masks": [self.right]}),
+        ]
+        [result] = self.predict(self.folder, self.prompt, 1)
+        self.assertTrue(np.array_equal(result, self.right))
+        retry = self.model.add_prompt.call_args.kwargs
+        self.assertNotIn("boxes_xywh", retry)
+        self.assertIs(retry["inference_state"], second)
+        self.assertTrue(retry["rel_coordinates"])
+        np.testing.assert_array_equal(retry["points"], [[.5, 0], [1, 1]])
+        np.testing.assert_array_equal(retry["point_labels"], [2, 3])
+        self.assertEqual([c.args[0] for c in self.model.reset_state.call_args_list], [first, second])
+        self.model.propagate_in_video.assert_not_called()
+
+    def test_model_errors_do_not_trigger_box_retry_or_leak_state(self):
+        self.model.add_prompt.side_effect = RuntimeError("CUDA error")
+        with self.assertRaisesRegex(RuntimeError, "CUDA error"):
+            self.predict(self.folder, self.prompt, 1)
+        self.model.add_prompt.assert_called_once()
+        self.model.reset_state.assert_called_once()
+
+    def test_windows_attention_override_is_scoped_to_sam_decoder(self):
+        torch = self.predict.torch
+        torch.backends.cuda.is_flash_attention_available.return_value = False
+        decoder = Mock()
+        original = decoder.sdpa_kernel
+        backend = decoder.SDPBackend
+
+        def prompt(**kwargs):
+            decoder.sdpa_kernel(backend.FLASH_ATTENTION)
+            original.assert_called_once_with([backend.EFFICIENT_ATTENTION, backend.MATH])
+            return 0, self.first
+
+        self.model.add_prompt.side_effect = prompt
+        with patch.dict("sys.modules", {"sam3.model": Mock(decoder=decoder)}):
+            self.predict(self.folder, self.prompt, 1)
+        self.assertIs(decoder.sdpa_kernel, original)
 
     def test_missing_target_never_switches_to_another_object(self):
         self.model.propagate_in_video.return_value = [

@@ -20,6 +20,21 @@ class SubjectView:
     area: float
 
 
+def _comparison_box(alpha: np.ndarray) -> tuple[int, int, int, int]:
+    """Limit the influence of sparse mask extremities on centering and scale."""
+    def extent(axis):
+        mass = alpha.sum(axis=axis, dtype=np.float64).cumsum()
+        lo, hi = np.searchsorted(mass, mass[-1] * np.array([0.02, 0.98]))
+        return int(lo), int(hi) + 1
+
+    left, right = extent(0)
+    top, bottom = extent(1)
+    margin = round(0.10 * max(right - left, bottom - top))
+    h, w = alpha.shape
+    return (max(0, left - margin), max(0, top - margin),
+            min(w, right + margin), min(h, bottom + margin))
+
+
 def subject_view(frame: RegionFrame) -> SubjectView | None:
     """Center the explicit General union at a common scale without stretching it."""
     mask = frame.masks.subject_mask()
@@ -28,6 +43,13 @@ def subject_view(frame: RegionFrame) -> SubjectView | None:
     box = mask.getbbox()
     if box is None:
         raise ValueError(f"{frame.source} 的整体区域为空")
+    # A few disconnected pixels or a partially detected blade can move the
+    # tight bounds substantially. Only adjust the comparison window for a
+    # segmented subject. Preserve explicit Direct shapes and native masks.
+    general = [r for r in frame.masks.regions if r["region_type"] == "general"]
+    if len(general) == 1 and "mask" in general[0]["input"]:
+        l, t, r, b = _comparison_box(np.asarray(mask.crop(box)))
+        box = (box[0] + l, box[1] + t, box[0] + r, box[1] + b)
     w, h = box[2] - box[0], box[3] - box[1]
     scale = _SIDE / max(w, h)
     size = max(1, round(w * scale)), max(1, round(h * scale))

@@ -88,16 +88,16 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 
 ## 可选支线
 
-### 用 SAM 3.1 分割和跟踪
+### 用 SAM 3.1 逐张独立分割
 
 GPT 根据缩略图中的拍摄内容，逐个部位选择 Direct 或 AI-assisted。整体区域和重点区域可以独立选择，同一类也能混用。全部使用 Direct 时，直接把原来的 JSON 交给评分或抽查工具。
 
 | 方式 | GPT 提供 | 本地处理 | 适用例子 |
 | --- | --- | --- | --- |
 | Direct | 矩形、多边形或并集 | 按原有规则生成蒙版，保留局部孔洞 | 风景、建筑局部、机身编号 |
-| AI-assisted | `sam31` 中的粗框或采样点 | 从原片裁切并调用本地官方 SAM 3.1，可向后跟踪 | 鸟类、飞机、人物 |
+| AI-assisted | `sam31` 中的粗框或采样点 | 从当前原片裁切并调用本地官方 SAM 3.1 | 鸟类、飞机、人物 |
 
-[实拍示例](../examples/sam31_request.example.json)选用第 4 组的 DSC_5513 和 DSC_5514。第 15 帧给直升机一个粗框，跟踪到第 16 帧。两帧的机身编号分别沿用 Direct 多边形。可先在主环境中预检，核对实际文件顺序、转正后的尺寸、原片裁切范围和模型坐标。此命令只读请求、清单和图片头。
+[实拍示例](../examples/sam31_request.example.json)选用第 4 组的 DSC_5513 和 DSC_5514。第 15、16 帧分别给直升机粗框。每个提示只使用当前照片，重新初始化推理状态，不传播上一张的蒙版。两帧的机身编号分别沿用 Direct 多边形。可先在主环境中预检，核对实际文件顺序、转正后的尺寸、原片裁切范围和模型坐标。此命令只读请求、清单和图片头。
 
 ```powershell
 $req = '.\examples\sam31_request.example.json'
@@ -115,16 +115,16 @@ $req = '.\examples\sam31_request.example.json'
 ```
 
 - `sam31` 与 Direct 几何字段互斥。外层 `preview_size` 沿用上文的坐标规则。内部的 `box` 与 `points` 二选一。
-- `box` 使用半开矩形。默认按矩形宽高向每侧外扩 20%，碰到画面边界时截断。用 `padding` 指定 0 到 1 的外扩比例。模型若返回多个目标，取与粗框交并比最大的非空蒙版，要求至少部分重叠。
+- `box` 使用半开矩形。默认按矩形宽高向每侧外扩 20%，碰到画面边界时截断。用 `padding` 指定 0 到 1 的外扩比例。模型若返回多个目标，取与粗框交并比最大的非空蒙版，要求至少部分重叠。单张提示框未命中时，在新状态下用原框的两个角点作为几何框提示重试一次。仍无重叠则报错，不会将原框直接当作蒙版。
 - `points` 是整数三元组 `[x, y, label]` 的列表。1 表示前景，0 表示背景，至少一个前景点。按像素中心定位，默认使用整帧。
 - `crop_box` 可为任一种提示显式指定裁切范围，须包含所有提示，不与 `padding` 同用。跟踪时各帧共用同一裁切范围，主体移动较大时请留足空间。
-- `track_to` 是同一组内的结束帧号，包含该帧，省略时只处理当前帧。按清单顺序向后跟踪同一个模型对象 ID，各帧复用同一 `region_id`，要求转正后尺寸一致。缺帧、同名冲突、丢失目标或空蒙版时停止，不用粗框冒充蒙版。跟错目标时，缩短该段，从出错帧重新提示或改用 Direct。
+- 常规工作流省略 `track_to`。仅在明确需要跟踪时填同一组的结束帧号（包含该帧）。按清单顺序向后跟踪同一个模型对象 ID，各帧复用同一 `region_id`，要求转正后尺寸一致。缺帧、同名冲突、丢失目标或空蒙版时停止，不用粗框冒充蒙版。跟错目标时，缩短该段，从出错帧重新提示或改用 Direct。
 
 ### 独立推理环境
 
 仅分割时需要 [Meta 官方代码](https://github.com/facebookresearch/sam3#installation)和获准访问的 [SAM 3.1 官方预训练权重](https://huggingface.co/facebook/sam3.1)。官方 [sam3 依赖](https://github.com/facebookresearch/sam3/blob/main/pyproject.toml)要求 NumPy 低于 2，主项目使用 NumPy 2。请分开安装，保留主项目的 `.venv` 和 `requirements.txt`。
 
-以下是 Python 3.12 与 [PyTorch CUDA 12.6](https://pytorch.org/get-started/previous-versions/) 的安装示例。需要可联网的兼容 CUDA 环境，尚未在本机 Windows 上验证安装及显存需求。已有可用的官方环境时直接使用其中的 Python，确保它也能导入 Pillow 和 OpenCV。
+以下是 Python 3.12 与 [PyTorch CUDA 12.6](https://pytorch.org/get-started/previous-versions/) 的安装示例。本机实测使用 Windows、Python 3.12、PyTorch 2.7.1+cu118、triton-windows 3.3.1 和 RTX 3070 Laptop 8 GB。11 张实拍逐张运行时，PyTorch 统计的显存分配峰值约 4.4 GiB，不含桌面和其他进程。已有可用的官方环境时直接使用其中的 Python，确保它也能导入 Pillow 和 OpenCV。
 
 ```powershell
 uv venv --python 3.12 --seed ..\.venv-sam31
@@ -135,12 +135,12 @@ git clone https://github.com/facebookresearch/sam3.git ..\sam3
 & $sam -m pip check
 ```
 
-在 Hugging Face 获得权限后，把可信的 `sam3.1_multiplex.pt` 下载到仓库外，例如 `..\models`。用 `--checkpoint` 或环境变量 `SAM31_CHECKPOINT` 指向本地文件。工具不自动下载模型。首次实测可先去掉 `track_to` 验证单帧，然后再用完整示例验证跟踪。
+在 Hugging Face 获得权限后，把可信的 `sam3.1_multiplex.pt` 放在本地，例如本机的 `.\models`。用 `--checkpoint` 或环境变量 `SAM31_CHECKPOINT` 指向本地文件。工具不自动下载模型。下例中 `--plan` 应显示两个独立任务，每个 `sources` 仅包含一张照片。
 
 ```powershell
 $req = '.\examples\sam31_request.example.json'
 $masks = '..\sample_masks\sam31_5513_5514.zip'
-& $sam -m tools.segment_regions ..\sample --request $req --checkpoint ..\models\sam3.1_multiplex.pt -o $masks
+& $sam -m tools.segment_regions ..\sample --request $req --checkpoint .\models\sam3.1_multiplex.pt -o $masks
 .\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $masks -o ..\sample_region_previews\sam31_5513_5514.zip
 .\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $masks
 ```
@@ -151,4 +151,4 @@ $masks = '..\sample_masks\sam31_5513_5514.zip'
 
 `get_region_previews`、`get_burst_crops` 和 `score_sharpness` 都能直接读取蒙版 ZIP。使用时校验文件名与转正后尺寸，以最近邻插值将二值蒙版还原到原图像素网格，再按裁切偏移定位。各部位继续沿用整体、重点、并集与去重规则。锐度始终在未经缩放、未经遮挡的本地原片像素上计算。正常只返回结构化结果。
 
-模型实测时先看两帧叠加预览，重点检查机身轮廓、尾桨开口、起落架和跨帧对应，再确认编号和整体评分可分别读取。离线测试使用已知蒙版验证处理流程，无法判断模型的边界质量和跟踪稳定性。暂不训练、微调或横向评测其他模型。
+实拍抽查时核对机身轮廓、尾桨开口、起落架和相邻主体。多机重叠时，在目标机身内部选若干前景点，在邻机和地面选背景点。细桨叶可能断裂或漏分。检查重要部位是否需要单独用 Direct 指定。暂不训练、微调或横向评测其他模型。

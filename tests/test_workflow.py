@@ -11,6 +11,7 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw, JpegImagePlugin
 
 from ai_culling.manifest import read_batch_id, read_bursts, write_bursts
+from ai_culling.workflow import Workflow
 from tools.workflow import main
 
 
@@ -186,6 +187,34 @@ class WorkflowTests(unittest.TestCase):
         scores = read(self.output / "scores_0001.json")
         self.assertNotIn("subject_split", scores)
         self.assertEqual(scores["frames"][0]["aesthetic_score"], 34)
+
+    def test_independent_prompts_reuse_weights_but_never_propagate(self):
+        self.start([self.names[:2], self.names[2:]])
+        workflow = Workflow(self.task)
+        checkpoint = self.base / "sam.pt"
+        with patch("ai_culling.sam31.Sam31") as model:
+            model.return_value.checkpoint = checkpoint
+            model.return_value.return_value = [Image.new("1", (340, 220), 1)]
+            for group in (1, 2):
+                plan = workflow.next()
+                self.annotate(plan)
+                path = plan["parts"][0]["request"]
+                request = read(path)
+                first, _, second, _ = request["regions"]
+                first["sam31"] = {"box": first.pop("box"), "padding": 0}
+                second.pop("box")
+                second["sam31"] = {"crop_box": [185, 132, 525, 352],
+                                   "points": [[350, 240, 1], [220, 170, 0]]}
+                save(path, request)
+                result = workflow.submit(group, checkpoint=checkpoint)
+                self.assertEqual(len(result["reports"][0]["frames"]), 2)
+            model.assert_called_once_with(checkpoint)
+            calls = model.return_value.call_args_list
+            self.assertEqual([c.args[2] for c in calls], [1, 1, 1, 1])
+            self.assertEqual(["points" in c.args[1] for c in calls], [False, True] * 2)
+            self.assertEqual(len({c.args[0] for c in calls}), 4)
+            workflow.submit(2, checkpoint=self.base / "other.pt", replace=True)
+            self.assertEqual(model.call_count, 2)
 
     def test_optional_tracking_bundle_once_and_reuse_offline(self):
         self.start([self.names[:2]])

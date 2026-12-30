@@ -48,7 +48,7 @@ $task = '..\flight.culling'
 
 - General 覆盖整体有效主体，尽量剔除背景和非比较对象。Key 选择真正要比较的局部，如鸟眼、羽纹或机身文字。相同部位跨帧复用 `region_id`，同帧 ID 唯一。每段评分前固定一份 `key_weights`，涵盖所有 Key ID，重要部位权重更高。不可见的部位不要捏造，注明缺失。没有适合的重点时只填 General，省略权重。
 - Direct 可用整数 `box`（左上含、右下不含）、`polygon`、多边形 `holes` 或 `union` 形状列表。结合 `docs/regions.md`，必要时查 `docs/burst-crops.md`。主体补切依赖 General，`missing_general` 表示该段跳过了这次检查。
-- 复杂轮廓可按需在该部位用 `"sam31":{"box":[左,上,右,下],"track_to":末帧号}` 替换 Direct 形状。支持点提示、扩大裁切和同图混用，跟踪不能跨段。只在本机环境和权重可用时使用。机身编号等易标注部位保持 Direct。若用户指定必须用 SAM 而运行失败，保留草稿并说明原因。其他场景可改用 Direct 并说明。不要自动下载权重。
+- 复杂轮廓可按需在该部位用 `"sam31":{"box":[左,上,右,下]}` 替换 Direct 形状。逐张独立抠图，每张重新指定提示，常规请求省略 `track_to`。多主体重叠时优先选 `points` 前背景点和 `crop_box`。检查细桨叶、镂空和相邻主体，必要时修改对应照片的提示后重交该组。只在本机环境和权重可用时使用。机身编号等易标注部位保持 Direct。若用户指定必须用 SAM 而运行失败，保留草稿并说明原因。其他场景可改用 Direct 并说明。不要自动下载权重。
 
 ## 提交、抽查和交付
 
@@ -58,6 +58,6 @@ $task = '..\flight.culling'
 & $py -X utf8 -m tools.workflow finalize $task
 ```
 
-- 把 `1` 换成 `group`。`--check` 生成额外的标注缩略图，适合首组、复杂轮廓、跟踪或排名反常时使用。按 `accepted` 目录和 `reports[].checks` 打开抽查。独立调用分割或裁切命令时，将 `next` 给出的 `reviewed_list` 传给 `--list`，才能对应补切后的组号。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
+- 把 `1` 换成 `group`。本机当组有 `sam31` 提示时，使用 `& ..\.venv-sam31\Scripts\python.exe -X utf8 -m tools.workflow submit $task --group 1 --checkpoint .\models\sam3.1_multiplex.pt --check`。后续 `next` 和 `finalize` 仍可用主环境。`--check` 生成额外的标注缩略图，适合首组、复杂轮廓、多主体或排名反常时使用。按 `accepted` 目录和 `reports[].checks` 打开抽查。独立调用分割或裁切命令时，将 `next` 给出的 `reviewed_list` 传给 `--list`，才能对应补切后的组号。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
 - 提交失败先修当组工作稿，再提交。已提交组在导出前用 `next 任务目录 --group N` 找到草稿，修正后 `submit 任务目录 --group N --replace`。如初次通过 `--request` 传入外部文件，可从 `accepted_requests` 查到旧版快照，修正时明确传入更新后的副本。不要直接编辑 `accepted` 或进度文件。更多边界见 `docs/workflow.md`。
 - 仅当 `ready` 时运行 `finalize`。核对 `final_groups.json` 的分组、照片总数、评分图和 EXIF。报告任务路径、评分目录、完成张数、最终组数和缺失项。未完成时说明下一组及阻碍。比较时以最终组内 Tenengrad 为主，拉普拉斯方差辅助。Reblur 只作实验记录，不参与排名，也不用来打破平局。单张组的加权 100 只表示组内相对值，跨组不可比较。美学独立解释。除非用户另有要求，交给摄影师复核，不做淘汰、写回原片或 Lightroom 操作。

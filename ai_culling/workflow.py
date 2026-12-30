@@ -122,6 +122,7 @@ class Workflow:
         self.batch = self.config["batch_id"]
         self.progress = self.task / "progress.json"
         self.done = _load(self.progress)["done"]
+        self._sam31 = None
 
     def _verify(self, names: Iterable[str]) -> None:
         for name in names:
@@ -240,8 +241,12 @@ class Workflow:
             saved = saved.with_suffix(".zip")
             with redirect_stdout(sys.stderr):
                 from .sam31 import Sam31
-                predict = Sam31(checkpoint)
-                write_masks(saved, self.root, number, jobs, direct, predict,
+                # Reuse only model weights across submissions in this process.
+                # Each prompt gets fresh inference state in Sam31.__call__.
+                if self._sam31 is None or not checkpoint or self._sam31.checkpoint != checkpoint.resolve():
+                    self._sam31 = None
+                    self._sam31 = Sam31(checkpoint)
+                write_masks(saved, self.root, number, jobs, direct, self._sam31,
                             key_weights=request.get("key_weights"))
             request = read_region_request(saved)
         covered = {i for i, _, _ in group_regions(groups, **request)}

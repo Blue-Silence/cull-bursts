@@ -14,7 +14,7 @@ from ai_culling.segmentation import plan_regions, write_masks
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="用本地 Meta SAM 3.1 分割或跟踪选区")
+    parser = argparse.ArgumentParser(description="用本地 Meta SAM 3.1 逐张独立分割选区，显式指定 track_to 才跟踪")
     parser.add_argument("root", type=Path, help="照片根目录")
     parser.add_argument("--request", required=True, type=Path, help="含 sam31 提示的区域 JSON")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")

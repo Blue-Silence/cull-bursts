@@ -47,7 +47,7 @@ $out = '..\flight_score_photos'
 & $py -X utf8 -m tools.workflow submit $task --group 1 --check
 ```
 
-默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选支线)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名和 EXIF。
+默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选支线)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。每张照片单独写粗框或前背景点，可逐张调整 `crop_box`。同名部位复用 `region_id`，常规选片不填 `track_to`。模型只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名和 EXIF。
 
 ## 恢复、修正与导出
 

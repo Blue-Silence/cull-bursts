@@ -1,4 +1,4 @@
-"""D-only localisation and the handoff to GPT before scoring."""
+"""D-only localisation and the handoff to the reviewing agent before scoring."""
 
 import unittest
 from pathlib import Path
@@ -62,12 +62,21 @@ class LocatorTests(unittest.TestCase):
         replace_json(self.path, request)
         return request
 
+    def test_next_explains_agent_and_local_boundaries_on_resume(self):
+        plan = Workflow(self.task).next()
+        guidance = plan["annotation_guidance"]
+        for term in ("Agent", "本帧独立", "SAM", "排除区", "首尾", "组内和跨组", "locate_keys"):
+            self.assertIn(term, guidance)
+
     def test_direct_review_before_score_and_reuse(self):
         draft = self.draft()
         with patch("ai_culling.workflow.score_burst", side_effect=AssertionError("premature score")), \
              patch("ai_culling.sam31.Sam31", side_effect=AssertionError("Direct loaded SAM")):
             result = self.flow.submit(1)
         self.assertEqual(result["state"], "key_review")
+        self.assertIn("本帧独立", result["action"])
+        self.assertIn("禁止从其他帧", result["action"])
+        self.assertNotIn("align_keys", result["action"])
         self.assertEqual(result["done_groups"], 0)
         self.assertFalse(self.flow.pending.exists())
         self.assertFalse(self.output.exists())

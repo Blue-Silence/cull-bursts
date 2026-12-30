@@ -71,11 +71,27 @@ class KeyAlignmentTests(unittest.TestCase):
         return align_keys(self.request, self.new.parent / "thumbnails",
                           self.reference, self.old.parent / "thumbnails", 1, keys)
 
-    def test_detect_before_scoring_then_publish_corrected_copy(self):
-        with self.assertRaisesRegex(ValueError, "偏移：tail"):
+    def test_drift_prompts_independent_annotation_before_scoring(self):
+        with self.assertRaisesRegex(ValueError, "偏移：tail") as error:
             self.flow.submit(2)
+        self.assertIn("逐张打开本段缩略图", str(error.exception))
+        self.assertNotIn("align_keys", str(error.exception))
+        self.assertNotIn(str(self.old.parent), str(error.exception))
         self.assertEqual(len(self.flow.done), 1)
         self.assertFalse(self.flow.pending.exists())
+        self.assertEqual(json.loads(self.new.read_bytes()), self.request)
+        # Independent annotations of the two visible marks in this fixture.
+        revised = deepcopy(self.request)
+        for item in revised["regions"]:
+            if item["region_id"] == "tail":
+                item.pop("polygon")
+                item.pop("holes")
+                item["box"] = {1: [492, 160, 524, 192], 2: [498, 160, 530, 192]}[item["frame_id"]]
+        self.new.write_text(json.dumps(revised), encoding="utf-8")
+        self.flow.submit(2)
+        self.assertEqual(self.flow.finalize()["state"], "complete")
+
+    def test_offline_alignment_does_not_edit_workflow_input(self):
         revised = self.new.parent / "aligned.json"
         args = [str(self.new), "--frame", "1", "--reference", str(self.old), "--keys", "tail"]
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -93,8 +109,7 @@ class KeyAlignmentTests(unittest.TestCase):
                 self.assertEqual(new["holes"][0][0], [480 + delta, 165])
             else:
                 self.assertEqual(new, old)
-        self.flow.submit(2, requests=[revised])
-        self.assertEqual(self.flow.finalize()["state"], "complete")
+        self.assertEqual(len(self.flow.done), 1)
 
     def test_confirm_unchanged_and_ignore_unrelated_layout(self):
         changed = deepcopy(self.request)

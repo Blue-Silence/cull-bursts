@@ -16,7 +16,7 @@ from tools import add_review_options
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="汇总主体补切，按整批最终顺序编号并保存评分结果")
     parser.add_argument("root", type=Path, help="照片根目录")
-    parser.add_argument("--list", type=Path, dest="source", help="GPT 复核后、主体补切前的清单")
+    parser.add_argument("--list", type=Path, dest="source", help="Agent 复核后、主体补切前的清单")
     parser.add_argument("--scores", type=Path, nargs="+", required=True, help="各组最终评分 JSON，未提供的组沿用原分界")
     parser.add_argument("--previews", type=Path, nargs="+", metavar="REQUEST",
                         help="原区域请求 JSON 或蒙版 ZIP，可传多个。每个最终组单独保存评分图")

@@ -52,7 +52,7 @@ def _parser() -> argparse.ArgumentParser:
     submit.add_argument("--checkpoint", type=Path, default=os.getenv("SAM31_CHECKPOINT"),
                         help="可选本地 SAM 3.1 权重，默认读取 SAM31_CHECKPOINT")
     submit.add_argument("--check", action="store_true", help="额外保存 1024 像素的评分缩略图供抽查")
-    submit.add_argument("--confirm-keys", action="store_true", help="已核对跨组复用的 Key 位置，跳过偏移预检")
+    submit.add_argument("--confirm-keys", action="store_true", help="逐帧独立核实原框准确后确认偏移误报，不能跳过 D 复核")
     submit.add_argument("--hold", action="store_true", help="生成抽查图，等 publish 再导出全尺寸照片")
     publish.add_argument("--group", type=_frames, required=True, help="待发布的初始组号")
     submit.add_argument("--replace", action="store_true", help="修正已提交的组，保留旧版本")

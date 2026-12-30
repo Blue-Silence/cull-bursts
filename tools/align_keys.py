@@ -10,7 +10,7 @@ from ai_culling.regions import read_region_request
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="用已核对的参考帧逐个定位 Direct Key，省略 -o 时只诊断")
+    parser = argparse.ArgumentParser(description="离线实验工具，省略 -o 时只诊断。Agent 选片禁止用该工具生成坐标或补标 D 失败项。")
     parser.add_argument("request", type=Path, help="当前段标注草稿 JSON")
     parser.add_argument("--frame", type=int, required=True, help="参考请求中的 frame_id，从 1 开始")
     parser.add_argument("--keys", nargs="+", required=True, help="需要校准的 region_id")

@@ -28,6 +28,14 @@ from .workflow_exports import (assign_names, check_owner, keep_boundaries, load 
 from .workflow_keys import Located, prepare_keys
 
 
+_ANNOTATION_GUIDANCE = (
+    "Agent 必须逐张打开 preview，依据本帧独立标注所有位置和边界，包括 SAM 粗框与点、"
+    "裁切框、Direct 选区、排除区和分别标注的首尾特征。可复用语义、特征定义、ID 和权重。"
+    "组内和跨组均禁止复制、变换、插值或批量推算坐标。跨帧定位只用本地 D（locate_keys），"
+    "失败时逐项看本帧独立补标。"
+)
+
+
 def _stamp(root: Path, name: str) -> list[int]:
     photo = (root / name).resolve(strict=True)
     if not photo.is_relative_to(root) or not photo.is_file():
@@ -242,7 +250,7 @@ class Workflow:
                          "frames": frames})
         return {**result, "group": group, "submitted": group <= len(self.done), "work": str(work),
                 "list": str(work / "burst_list.txt"), "aesthetics": str(work / "aesthetics.json"),
-                "reviewed_list": str(reviewed), "parts": plan}
+                "reviewed_list": str(reviewed), "annotation_guidance": _ANNOTATION_GUIDANCE, "parts": plan}
 
     def _segment(self, destination, groups, request, checkpoint):
         jobs, direct = plan_regions(self.root, groups, **request)
@@ -336,9 +344,8 @@ class Workflow:
                 if drift:
                     raise ValueError(
                         f"疑似沿用上一组布局且首尾帧同向偏移：{', '.join(drift)}。"
-                        f"请核对本组缩略图，重新定位或用 align_keys 校准。"
-                        f"参考请求 {anchor}，参考缩略图 {prior_thumbs}，参考帧 {len(prior['parts'][-1])}。"
-                        "确认原位置正确时可加 --confirm-keys 提交。"
+                        "请逐张打开本段缩略图，依据各帧独立复核或重标这些部位，禁止从其他帧推算坐标。"
+                        "仅在逐帧确认原框准确时可加 --confirm-keys 提交。"
                     )
         # Complete localisation across all parts before scoring or creating a pending version.
         locations, reviews = {}, []
@@ -351,7 +358,10 @@ class Workflow:
                     reviews.append(review)
         if reviews:
             return {**state, "state": "key_review", "group": group, "key_reviews": reviews,
-                    "action": "GPT 查看 review 中的缩略图，在 review_file 补 Direct 选区或标 absent 为 true，再按原参数 submit。"}
+                    "action": ("Agent 逐项打开 review 中的 preview，依据本帧独立定位。"
+                               "禁止从其他帧推算坐标或另用定位工具。"
+                               "在 review_file 对应条目补 Direct 选区，确实不可见才标 absent 为 true。"
+                               "保留草稿，按原参数重新 submit。")}
         revision = uuid4().hex
         prepared = self.task / "prepared" / revision
         files, reports = [], []

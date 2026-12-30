@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ai_culling.bursts import scan_jpegs
 from ai_culling.manifest import read_bursts, write_bursts
+from ai_culling.similarity import DEFAULT_MIN_SIMILARITY
 
 
 def _interval(text: str) -> Fraction:
@@ -23,10 +24,17 @@ def _frames(text: str) -> int:
     return frames
 
 
+def _similarity(text: str) -> float:
+    value = float(text)
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError("相似度阈值必须在 0 到 1 之间")
+    return value
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="生成或检查可手工编辑的连拍清单")
     commands = parser.add_subparsers(dest="command", required=True)
-    generate = commands.add_parser("generate", help="根据 JPEG 拍摄时间生成新清单")
+    generate = commands.add_parser("generate", help="根据拍摄时间、张数和画面相似度生成新清单")
     check = commands.add_parser("check", help="按现有清单的顺序检查文件并显示分组")
     for sub in (generate, check):
         sub.add_argument("root", type=Path, help="照片根目录")
@@ -34,6 +42,15 @@ def _parser() -> argparse.ArgumentParser:
         "--max-interval", type=_interval, required=True, help="相邻快门最大间隔（秒）"
     )
     generate.add_argument("--max-frames", type=_frames, required=True, help="每组最多张数")
+    similarity = generate.add_mutually_exclusive_group()
+    similarity.add_argument(
+        "--min-similarity", type=_similarity, default=DEFAULT_MIN_SIMILARITY,
+        help="新照片与组内每张照片的相似度都须高于此值（0 到 1，默认 %(default).2f）",
+    )
+    similarity.add_argument(
+        "--no-similarity", dest="min_similarity", action="store_const", const=None,
+        help="仅按快门间隔和张数分组，不解码图像像素",
+    )
     generate.add_argument("-r", "--recursive", action="store_true", help="同时扫描子目录")
     generate.add_argument(
         "-o", "--output", type=Path, help="新清单，默认写入照片根目录下的 burst_list.txt"
@@ -75,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
         if output.exists():
             raise ValueError(f"{output} 已存在，请用 check 查看或指定其他 --output 路径")
         groups, notes = scan_jpegs(
-            root, args.max_interval, args.max_frames, recursive=args.recursive
+            root, args.max_interval, args.max_frames, recursive=args.recursive,
+            min_similarity=args.min_similarity,
         )
         if not groups:
             raise ValueError("没有找到 JPG/JPEG 照片，未生成清单。子目录需加 --recursive")

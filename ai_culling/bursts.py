@@ -1,4 +1,4 @@
-"""Group JPEG captures by adjacent shutter times and a frame limit."""
+"""Group JPEG captures by shutter time, frame limit and visual similarity."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -8,6 +8,7 @@ from pathlib import Path
 from PIL import ExifTags, Image
 
 from .manifest import Bursts
+from .similarity import DEFAULT_MIN_SIMILARITY, split_by_similarity
 
 
 @dataclass(frozen=True)
@@ -53,16 +54,17 @@ def _name_key(name: str) -> tuple[str, str]:
 
 
 def group_captures(
-    captures: list[Capture], max_interval: Fraction, max_frames: int
+    captures: list[Capture], max_interval: Fraction, max_frames: int | None,
 ) -> Bursts:
-    if max_interval < 0 or max_frames < 1:
+    """Group by time. Defer the frame cap when visual splits may reset the counter."""
+    if max_interval < 0 or (max_frames is not None and max_frames < 1):
         raise ValueError("相邻间隔必须非负，每组至少允许 1 张")
     groups: Bursts = []
     previous = None
     for frame in sorted(captures, key=lambda f: (f.seconds, _name_key(f.name))):
         if (
             previous is None
-            or len(groups[-1]) >= max_frames
+            or (max_frames is not None and len(groups[-1]) >= max_frames)
             or frame.seconds - previous > max_interval
         ):
             groups.append([])
@@ -72,9 +74,12 @@ def group_captures(
 
 
 def scan_jpegs(
-    root: Path, max_interval: Fraction, max_frames: int, *, recursive: bool = False
+    root: Path, max_interval: Fraction, max_frames: int, *, recursive: bool = False,
+    min_similarity: float | None = DEFAULT_MIN_SIMILARITY,
 ) -> tuple[Bursts, list[str]]:
-    """Return groups plus per-file notes for timestamps that need review."""
+    """Pass min_similarity=None to use only JPEG headers and skip pixel decoding."""
+    if min_similarity is not None and not 0 <= min_similarity <= 1:
+        raise ValueError("相似度阈值必须在 0 到 1 之间")
     photos: list[Capture] = []
     unknown: list[str] = []
     notes: list[str] = []
@@ -103,6 +108,10 @@ def scan_jpegs(
             notes.append(f"{name} 与 {first} 拍摄时间相同，按相对路径排序")
         photos.append(capture)
 
-    groups = group_captures(photos, max_interval, max_frames)
+    if min_similarity is None or max_frames <= 1:
+        groups = group_captures(photos, max_interval, max_frames)
+    else:
+        timed = group_captures(photos, max_interval, max_frames=None)
+        groups = split_by_similarity(root, timed, min_similarity, max_frames, notes)
     groups.extend([name] for name in sorted(unknown, key=_name_key))
     return groups, sorted(notes, key=_name_key)

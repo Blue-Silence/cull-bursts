@@ -80,7 +80,7 @@ class FolderTests(unittest.TestCase):
             jpeg(self.root / f"DSC_{i:04}.JPG", CLOCK if i < 6 else NEXT, sub)
         originals = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.root.iterdir()}
         with patch.object(JpegImagePlugin.JpegImageFile, "load", side_effect=AssertionError):
-            code, _, err = run_cli(*self.generate)
+            code, _, err = run_cli(*self.generate, "--no-similarity")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.output.read_bytes(), EXAMPLE.read_bytes().replace(b"\r\n", b"\n"))
         self.assertEqual(list(map(len, read_bursts(self.output))), [3, 2, 1])

@@ -4,7 +4,7 @@
 
 ## 第一个工具 · 连拍分组
 
-用拍摄时间把一批 JPEG 分成连拍，生成可编辑的 `burst_list.txt`。读取文件头即可完成分组，不解码照片像素，也不调用 Lightroom。现阶段只处理 JPG 和 JPEG。
+根据拍摄时间、张数和画面相似度把 JPEG 分成连拍，生成可编辑的 `burst_list.txt`。默认在本地用经过高斯模糊的小图比较构图，允许轻微位移，尽量减小锐度差异对分组的影响。无需启动 Lightroom。
 
 ### 快速开始
 
@@ -15,12 +15,14 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-本地实拍样本放在仓库旁的 `sample` 目录。使用其他照片时修改 `$photos`。两个分组参数都要指定。这里用相邻快门最多相隔 0.5 秒、每组最多 20 张示范。
+本地实拍样本放在仓库旁的 `sample` 目录。使用其他照片时修改 `$photos`。快门间隔与张数上限必填。这里用相邻快门最多相隔 0.5 秒、每组最多 20 张示范。每张新照片与组内每一张的相似度均须高于 0.90。可用 `--min-similarity 0.85` 放宽要求，或用 `--no-similarity` 只按时间和张数分组。
 
 ```powershell
 $photos = '..\sample'
 .\.venv\Scripts\python.exe -m tools.burst_list generate $photos --max-interval 0.5 --max-frames 20
 ```
+
+样本目录中已保留旧清单。想核对新的 211 组时，使用 `python -m tools.burst_list check ..\sample --list ..\sample\burst_list_similarity_090.txt`。旧清单的部位标注依赖原组号和帧号，切换清单时需重新对应。
 
 打开照片目录里的 `burst_list.txt`。如果连拍中途换了主体，在新主体第一张之前插入空行。删除空行可合并两组，删除照片行可将该帧排除在本轮选片之外。保存清单后用下面的命令核对结果。
 

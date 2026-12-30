@@ -124,7 +124,7 @@ $photos = '..\sample'
 
 ### 给摄影师保存评分预览
 
-评分时加 `--previews`，每帧默认保存一张按 EXIF 转正的全尺寸 JPEG（质量 100，4:4:4）。如需无损副本，加 `--format png`。整批导出和已有评分补图也支持这个选项。左上角显示整体锐度、重点锐度、加权特征分。若照片根目录有匹配的 `aesthetics.json`，或用 `--aesthetics` 指定了评分表，再加一行紫色美学评分。每行都有独立数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。分数、名次及美学理由也写进副本的 EXIF。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
+评分时加 `--previews`，每帧默认保存一张按 EXIF 转正的全尺寸 JPEG（质量 100，4:4:4）。如需无损副本，加 `--format png`。整批导出和已有评分补图也支持这个选项。左上角显示整体锐度、重点锐度、加权特征分。若照片根目录有匹配的 `aesthetics.json`，或用 `--aesthetics` 指定了评分表，再加一行紫色美学评分。每行都有独立数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。副本的 EXIF 注释优先显示美学分、组内名次和理由，后接锐度汇总和组号。Windows 文件属性若显示 JSON，可直接看开头的 `summary`。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request ..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.json --previews ..\sample_score_photos\review

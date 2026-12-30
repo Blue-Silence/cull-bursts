@@ -63,7 +63,7 @@ class AestheticTests(unittest.TestCase):
         self.assertTrue(all(f["aesthetic_score"] is None for f in sheet["frames"]))
         first, second, _ = sheet["frames"]
         first.update(source="甲\\鸟.JPG", aesthetic_score=0, aesthetic_reason="主体出框。")
-        second.update(aesthetic_score=85, aesthetic_reason="逆光勾勒出翅膀的轮廓。")
+        second.update(aesthetic_score=85, aesthetic_reason="逆光勾勒出翅膀的轮廓。\n留白充分。")
         self.save(self.sheet, sheet)
         self.listing.write_text("\n".join(self.names[::-1]), encoding="utf8")
         report, folder = self.root / "scores.json", self.root / "review"
@@ -77,13 +77,25 @@ class AestheticTests(unittest.TestCase):
         for row, info in zip(rows, manifest["frames"], strict=True):
             with Image.open(folder / info["preview"]) as image:
                 exif = image.getexif()
-                meta = json.loads(exif.get_ifd(34665)[37510][8:])
+                raw = exif.get_ifd(34665)[37510]
+                meta = json.loads(raw[8:])
+                self.assertEqual(next(iter(meta)), "summary")
                 for key in ("aesthetic_score", "aesthetic_reason", "ranks"):
                     self.assertEqual(row[key], info[key])
                     self.assertEqual(row[key], meta[key])
-                self.assertIn(row["aesthetic_reason"], bytes(exif[40092]).decode("utf-16le"))
-                if row["aesthetic_score"] == 0:
-                    self.assertIn("Aesthetic 0/100 #2/2", exif[270])
+                comment = bytes(exif[40092]).decode("utf-16le")
+                if row["aesthetic_score"] is None:
+                    self.assertTrue(comment.startswith("美学待评 | 加权特征 "))
+                    self.assertTrue(exif[270].startswith("Aesthetic -- | Weighted Key "))
+                    continue
+                rating = "0/100 #2/2" if row["aesthetic_score"] == 0 else "85/100 #1/2"
+                reason = " ".join(row["aesthetic_reason"].split())
+                self.assertTrue(comment.startswith(f"美学 {rating} | {reason} | 加权特征 "))
+                self.assertTrue(exif[270].startswith(f"Aesthetic {rating} | Weighted Key "))
+                self.assertEqual(raw[:8], b"UNICODE\0")
+                self.assertEqual(meta["summary"], comment.split(" | Tenengrad")[0])
+                self.assertTrue(raw[8:].decode("utf-16").startswith(
+                    '{"summary":"美学 ' + rating + ' | ' + reason))
         self.save(self.sheet, {"frames": [dict(second, aesthetic_score=88)]})
         with patch("ai_culling.regions._read_frame", side_effect=AssertionError):
             for n, extra, expected in [(1, [], 85), (2, ["--aesthetics", self.sheet], 88)]:

@@ -120,11 +120,13 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 
 | 字段 | 保存内容 |
 | --- | --- |
-| `ImageDescription` | ASCII 格式的评分摘要，含整体、重点、加权特征分、可选美学分、各部位和对应排名 |
-| `XPComment` | UTF-16LE 版本的摘要，保留中文部位名和美学理由 |
-| `ExifIFD.UserComment` | 8 字节编码标记后为 JSON，含组号、帧号、原文件名、已评与整组张数、原始指标、锐度汇总、美学分与理由（如有）、各项名次、归一化权重、当前子组的部位最高值、像素数、各部位原片坐标和名次，以及启用主体补切时的子组与匹配信息 |
+| `ImageDescription` | ASCII 评分摘要，有美学记录时以美学分和名次开头，随后为加权特征分、整体与重点锐度、组号和部位明细 |
+| `XPComment` | UTF-16LE 中文注释。先显示美学分、名次和一句理由，再列锐度汇总、组号、算法和各部位明细。没有美学记录时直接显示锐度汇总 |
+| `ExifIFD.UserComment` | 8 字节编码标记后为 JSON。首项 `summary` 汇总美学分、名次、理由（如有）、锐度与组号，随后是各项结构化数据。保留组号、帧号、原文件名、已评与整组张数、原始指标、锐度汇总、各项名次、归一化权重、当前子组的部位最高值、像素数、各部位原片坐标和名次，以及启用主体补切时的子组与匹配信息 |
 
-各看图软件展示 EXIF 的范围可能不同。也可用 Pillow 直接读取。
+看图软件可以选字段时，优先查看 `XPComment`。本机 Windows 的 JPEG 文件属性“备注”优先显示 `UserComment`，开头的 `summary` 便于在有限宽度内直接阅读。旧版或超出 JPEG 容量的长记录可能省略这个重复摘要，完整理由和分数仍保留。`XPComment` 不受影响。
+
+`UserComment` 的中文摘要使用 `UNICODE` 标记和带 BOM 的 UTF-16LE。英文摘要和需要节省空间的长记录可沿用 `ASCII` 标记和转义 JSON。新旧记录都可以把标记后的字节直接交给 `json.loads`，无需预先解码。
 
 ```python
 import json
@@ -132,7 +134,7 @@ from PIL import Image, ExifTags
 
 with Image.open("../review_final/261230-113-0003/DSC_5513.JPG") as image:
     exif = image.getexif()
-    print(exif[ExifTags.Base.ImageDescription])
+    print(bytes(exif[ExifTags.Base.XPComment]).decode("utf-16le").rstrip("\0"))
     comment = exif.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.UserComment]
     detail = json.loads(comment[8:])
 ```

@@ -122,6 +122,9 @@ class ScorePreviewTests(unittest.TestCase):
                     data = exif.get_ifd(34665)[37510]
                     self.assertEqual(data[:8], b"ASCII\0\0\0")
                     embedded = json.loads(data[8:])
+                    self.assertNotIn("aesthetic_score", embedded)
+                    self.assertTrue(embedded["summary"].startswith("Weighted Key "))
+                    self.assertTrue(bytes(exif[40092]).decode("utf-16le").startswith("加权特征 "))
                     self.assertEqual(embedded["key_sharpness"], frame["key_sharpness"])
                     self.assertEqual(embedded["general_sharpness"], frame["general_sharpness"])
                     for key in ("ranks", "weighted_key_score"):
@@ -198,9 +201,25 @@ class ScorePreviewTests(unittest.TestCase):
             self.assertIsNotNone(ImageChops.difference(native, result).getbbox())
         self.assertEqual(self.run_cli(score, "--previews", output)[0], 1)
 
+    def test_large_comment_keeps_jpeg_exportable_with_compact_json(self):
+        scores = score_burst(self.root, self.groups, 1, self.regions)
+        reason = "桨叶出框。" + "A" * 17500
+        scores["frames"][-1].update(aesthetic_score=40, aesthetic_reason=reason)
+        report = self.base / "large.json"
+        report.write_text(json.dumps(scores))
+        code, _, error = self.run_cli(render, "--scores", report, "-o", self.out)
+        self.assertEqual(code, 0, error)
+        with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("c.jpg"))) as image:
+            exif = image.getexif()
+            raw = exif.get_ifd(34665)[37510]
+            self.assertEqual(raw[:8], b"ASCII\0\0\0")
+            self.assertNotIn("summary", json.loads(raw[8:]))
+            self.assertEqual(json.loads(raw[8:])["aesthetic_reason"], reason)
+            self.assertIn(reason, bytes(exif[40092]).decode("utf-16le"))
+
     def test_oversize_jpeg_exif_rejects_partial_export_and_png_keeps_everything(self):
         scores = score_burst(self.root, self.groups, 1, self.regions)
-        reason = "说明" * 5000
+        reason = "说明" * 10000  # Exceeds APP1 even with two bytes per Chinese character.
         scores["frames"][-1].update(aesthetic_score=80, aesthetic_reason=reason)
         report = self.base / "long.json"
         report.write_text(json.dumps(scores))
@@ -213,6 +232,8 @@ class ScorePreviewTests(unittest.TestCase):
         with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("c.png"))) as image:
             payload = json.loads(image.getexif().get_ifd(34665)[37510][8:])
             self.assertEqual(payload["aesthetic_reason"], reason)
+            self.assertTrue(bytes(image.getexif()[40092]).decode("utf-16le").startswith(
+                f"美学 80/100 #1/1 | {reason} | "))
 
     def test_weighted_request_and_saved_legacy_scores_agree(self):
         regions = self.regions + [

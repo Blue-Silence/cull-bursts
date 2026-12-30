@@ -1,5 +1,6 @@
 """Self-contained TIFF metadata for each full-resolution JPEG or PNG review copy."""
 
+import codecs
 import io
 import json
 from pathlib import Path
@@ -8,6 +9,35 @@ from PIL import ExifTags, TiffImagePlugin, TiffTags
 
 from .aesthetics import score_text
 from .rankings import rank_text
+
+# JPEG APP1 has a two-byte length field and a six-byte Exif identifier.
+MAX_JPEG_TIFF_BYTES = 65533 - len(b"Exif\0\0")
+
+
+def _comment_ifd(payload: dict, summary: str, offset: int) -> bytes:
+    """Windows can show UserComment ahead of XPComment. Lead with the readable summary."""
+    sub = TiffImagePlugin.ImageFileDirectory_v2(group=ExifTags.IFD.Exif)
+    # Pillow otherwise infers BYTE for this bytes value. EXIF requires UNDEFINED.
+    sub.tagtype[ExifTags.Base.UserComment] = TiffTags.UNDEFINED
+
+    def encode(fields: dict, ascii_only: bool) -> bytes:
+        data = json.dumps(fields, ensure_ascii=ascii_only, allow_nan=False, separators=(",", ":"))
+        if ascii_only:
+            raw = b"ASCII\0\0\0" + data.encode("ascii")
+        else:
+            raw = b"UNICODE\0" + codecs.BOM_UTF16_LE + data.encode("utf-16le")
+        sub[ExifTags.Base.UserComment] = raw
+        return sub.tobytes(offset)
+
+    ascii_only = summary.isascii()
+    encoded = encode({"summary": summary, **payload}, ascii_only)
+    if offset + len(encoded) <= MAX_JPEG_TIFF_BYTES:
+        return encoded
+    # Keep previously exportable JPEGs within APP1. XPComment still has the summary.
+    compact = encode(payload, ascii_only)
+    if not ascii_only and offset + len(compact) > MAX_JPEG_TIFF_BYTES:
+        compact = min(compact, encode(payload, True), key=len)
+    return compact
 
 
 def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) -> bytes:
@@ -20,27 +50,44 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
     ranks = frame["ranks"]
     weighted = frame["weighted_key_score"]
     number = f"{weighted:.2f}" if weighted is not None else "--"
-    summary = [
-        "Tenengrad",
-        f"General {value(general)} {rank_text(ranks['general_sharpness'])}",
-        f"Key {value(key)} {rank_text(ranks['key_sharpness'])}",
-        f"Weighted Key {number} {rank_text(ranks['weighted_key_score'])}",
-    ]
-    if "group_name" in frame:
-        summary.insert(0, f"Group {frame['group_name']}")
-    elif "subject_group_count" in frame:
-        summary.insert(0, f"Group {frame['subject_group']}/{frame['subject_group_count']}")
+    description, comment = [], []
+    reason = ""
+    review = {}
     if "aesthetic_score" in frame:
-        summary.append(f"Aesthetic {score_text(frame['aesthetic_score'])} {rank_text(ranks['aesthetic_score'])}")
+        score = frame["aesthetic_score"]
+        review = {"aesthetic_score": score, "aesthetic_reason": frame["aesthetic_reason"]}
+        reason = " ".join(frame["aesthetic_reason"].split())
+        result = f"{score_text(score)} {rank_text(ranks['aesthetic_score'])}" if score is not None else "--"
+        description.append(f"Aesthetic {result}")
+        comment.append(f"美学 {result}" if score is not None else "美学待评")
+        if reason:
+            comment.append(reason)
+    for en, zh, metric, display in (
+        ("Weighted Key", "加权特征", "weighted_key_score", number),
+        ("General", "整体锐度", "general_sharpness", value(general)),
+        ("Key", "重点锐度", "key_sharpness", value(key)),
+    ):
+        result = f"{display} {rank_text(ranks[metric])}" if ranks[metric] else display
+        description.append(f"{en} {result}")
+        comment.append(f"{zh} {result}")
+    if "group_name" in frame:
+        description.append(f"Group {frame['group_name']}")
+        comment.append(f"组号 {frame['group_name']}")
+    elif "subject_group_count" in frame:
+        group_number = f"{frame['subject_group']}/{frame['subject_group_count']}"
+        description.append(f"Group {group_number}")
+        comment.append(f"分组 {group_number}")
+    details = ["Tenengrad"]
     regions = []
     for record in records:
         name, label = record["region_id"], record["label"]
         row = frame["region_scores"][name]
         regions.append({"label": label, **row})
         rank = f" {rank_text(row)}" if row["count"] > 1 else ""
-        summary.append(f"{label} {' '.join(name.split())} {value(row)}{rank}")
-    text = " | ".join(summary)
+        details.append(f"{label} {' '.join(name.split())} {value(row)}{rank}")
     payload = {
+        **review,
+        "weighted_key_score": weighted,
         "schema": "ai_culling_scores_v1",
         "method": scores["method"],
         "metric": "tenengrad",
@@ -51,7 +98,6 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         "source": Path(frame["source"]).name,
         "general_sharpness": general,
         "key_sharpness": key,
-        "weighted_key_score": weighted,
         "ranks": ranks,
         "key_weights": scores["key_weights"],
         "key_maxima": scores["key_maxima"],
@@ -67,31 +113,26 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         for field in ("version", "piece"):
             if field in frame:
                 payload[field] = frame[field]
-    comment = text
-    if "aesthetic_score" in frame:
-        reason = frame["aesthetic_reason"]
-        payload.update(aesthetic_score=frame["aesthetic_score"], aesthetic_reason=reason)
-        if reason:
-            comment += " | 美学理由 " + " ".join(reason.split())
     if "subject_group" in frame:
         group = scores["subject_groups"][frame["subject_group"] - 1]
         payload.update(subject_group=group["id"], subject_group_size=len(group["frame_ids"]),
                        subject_group_count=len(scores["subject_groups"]), key_maxima=group["key_maxima"],
                        subject_match=frame.get("subject_match"), subject_split=scores["subject_split"])
-    data = json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     exif = TiffImagePlugin.ImageFileDirectory_v2()
     exif[ExifTags.Base.Orientation] = 1
     exif[ExifTags.Base.Software] = "AI Culling"
+    text = " | ".join(description + details)
     exif[ExifTags.Base.ImageDescription] = text.encode("ascii", "backslashreplace").decode("ascii")
-    exif[ExifTags.Base.XPComment] = (comment + "\0").encode("utf-16le")
-    # Pillow otherwise infers BYTE for this bytes value. EXIF requires UNDEFINED.
-    sub = TiffImagePlugin.ImageFileDirectory_v2(group=ExifTags.IFD.Exif)
-    sub.tagtype[ExifTags.Base.UserComment] = TiffTags.UNDEFINED
-    sub[ExifTags.Base.UserComment] = b"ASCII\0\0\0" + data.encode("ascii")
+    exif[ExifTags.Base.XPComment] = (" | ".join(comment + details) + "\0").encode("utf-16le")
+    # Keep ASCII-only reviews readable without Unicode escapes in the JSON.
+    summary = comment
+    if reason.isascii():
+        summary = description.copy()
+        if reason:
+            summary.insert(1, reason)
     # Reserve the fixed-width offset before measuring IFD0 and its auxiliary data.
     exif[ExifTags.IFD.Exif] = 0
     exif[ExifTags.IFD.Exif] = 8 + len(exif.tobytes(8))
     stream = io.BytesIO()
     exif.save(stream)
-    sub.save(stream)
-    return stream.getvalue()
+    return stream.getvalue() + _comment_ifd(payload, " | ".join(summary), stream.tell())

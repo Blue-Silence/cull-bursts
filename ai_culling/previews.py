@@ -11,6 +11,7 @@ from PIL import Image, ImageOps
 from .archives import write_image_zip
 from .manifest import Bursts
 from .photos import PHOTO_FORMATS, open_photo
+from .score_exif import MAX_JPEG_TIFF_BYTES
 
 DEFAULT_MAX_SIDE = 1536
 REVIEW_QUALITY = 100
@@ -122,9 +123,9 @@ def encode_preview(
         image.save(data, "PNG", compress_level=2, exif=score_exif or b"", icc_profile=profile)
     elif fmt == "JPEG":
         # JPEG APP1 needs the Exif identifier before the TIFF bytes used by PNG.
-        exif = b"Exif\0\0" + score_exif if score_exif is not None else b""
-        if len(exif) > 65533:
+        if score_exif is not None and len(score_exif) > MAX_JPEG_TIFF_BYTES:
             raise ValueError("评分 EXIF 超出 JPEG 容量，请用 --format png 保留完整评分")
+        exif = b"Exif\0\0" + score_exif if score_exif is not None else b""
         quality = REVIEW_QUALITY if score_exif is not None else THUMBNAIL_QUALITY
         image.save(data, "JPEG", quality=quality, subsampling=0, exif=exif, icc_profile=profile)
     else:

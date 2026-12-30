@@ -1,4 +1,4 @@
-"""On-demand annotation checks using only preview-resolution images."""
+"""Lightweight annotation checks and full-resolution, scored review copies."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -7,10 +7,11 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .archives import write_image_zip
+from .archives import write_image_folder, write_image_zip
 from .manifest import Bursts
 from .previews import DEFAULT_MAX_SIDE, Preview, encode_preview, load_preview
 from .regions import Box, Size, group_regions, prepare_regions
+from .score_exif import score_exif
 from .score_labels import draw_scores, ranked_frames
 
 COLORS = {"general": "#47E5FF", "key": "#FFBD38"}
@@ -34,7 +35,7 @@ def _draw_outlines(
     w, h = image.size
     sw, sh = oriented_size
     draw = ImageDraw.Draw(image)
-    line = max(1, round(max(w, h) / 560))
+    line = min(6, max(1, round(max(w, h) / 560)))
     dark = "#101923"
     counters = {"general": 0, "key": 0}
     for record in sorted(records, key=lambda r: r["region_type"] == "key"):
@@ -108,17 +109,20 @@ def _plain_labels(image: Image.Image, records: list[dict]) -> None:
 
 def get_region_previews(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
-    max_side: int = DEFAULT_MAX_SIDE, scores: dict | None = None,
+    max_side: int | None = None, scores: dict | None = None,
 ) -> Iterator[tuple[Preview, list[dict]]]:
     items = list(group_regions(groups, burst_id, regions))
     if scores is not None:
         ranked = ranked_frames(scores, burst_id, items)
+    elif max_side is None:
+        max_side = DEFAULT_MAX_SIDE
     for index, name, requests in items:
         try:
             image, size, orientation = load_preview(root, name, max_side)
             oriented = size[::-1] if orientation in (5, 6, 7, 8) else size
             records, details = prepare_regions(requests, oriented)
             _draw_outlines(image, oriented, records, details)
+            exif = None
             if scores is None:
                 _plain_labels(image, records)
             else:
@@ -129,21 +133,28 @@ def get_region_previews(
                               else (x1 - x0) * (y1 - y0))
                     if ranked[index]["region_scores"][name_id]["pixels"] != pixels:
                         raise ValueError(f"区域 {name_id} 的评分像素数与预览不符")
-                draw_scores(image, records, ranked[index], COLORS, len(items), len(groups[burst_id - 1]))
-            preview = encode_preview(image, name, index, size, orientation)
+                burst_size = len(groups[burst_id - 1])
+                draw_scores(image, records, ranked[index], COLORS, len(items), burst_size)
+                if max_side is None:
+                    exif = score_exif(scores, ranked[index], records, burst_size)
+            preview = encode_preview(image, name, index, size, orientation, score_exif=exif)
+            del image, details
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
             raise ValueError(f"第 {burst_id} 组第 {index} 张 {name}：{error}") from error
         yield preview, records
 
 
-def write_region_preview_zip(
+def write_region_previews(
     destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
-    max_side: int = DEFAULT_MAX_SIDE, scores: dict | None = None,
+    max_side: int | None = None, scores: dict | None = None,
 ) -> int:
+    if max_side is None and scores is None:
+        max_side = DEFAULT_MAX_SIDE
     items = get_region_previews(root, groups, burst_id, regions, max_side=max_side, scores=scores)
     header = {"burst_id": burst_id, "max_side": max_side, "colors": COLORS}
     if scores is not None and 1 <= burst_id <= len(groups):
-        header.update(metric="tenengrad", rank_scope="requested_frames", burst_size=len(groups[burst_id - 1]))
+        header.update(metric="tenengrad", rank_scope="requested_frames", burst_size=len(groups[burst_id - 1]),
+                      full_resolution=max_side is None, format="PNG" if max_side is None else "JPEG")
 
     def entries():
         for i, (p, records) in enumerate(items):
@@ -152,6 +163,18 @@ def write_region_preview_zip(
                 row = scores["frames"][i]
                 for key in ("general_sharpness", "key_sharpness"):
                     info[key] = row[key]
-            yield p.filename, p.jpeg, info
+            yield p.filename, p.data, info
 
+    if scores is not None and not destination.suffix:
+        return write_image_folder(destination, header, entries())
     return write_image_zip(destination, header, entries())
+
+
+def write_region_preview_zip(
+    destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
+    max_side: int | None = None, scores: dict | None = None,
+) -> int:
+    if destination.suffix.lower() != ".zip":
+        raise ValueError("单组输出文件须使用 .zip 扩展名")
+    return write_region_previews(destination, root, groups, burst_id, regions,
+                                 max_side=max_side, scores=scores)

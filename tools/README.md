@@ -8,7 +8,7 @@
 | [可选的 SAM 3.1 分割](segment_regions.py) | 清单、原片、含粗框或点的请求及本地官方权重 | 可直接用于评分和抽查的蒙版 ZIP | 已通过离线测试，待官方权重实测 |
 | [锐度分析](score_sharpness.py) | 清单、原片和区域请求 | 整体、重点和分部位评分 JSON | 三项独立指标已实现，待盲测 |
 | 推荐导出 | 经复核的推荐 | 独立的 `selection_list.txt` | 待开发 |
-| [评分预览](score_sharpness.py) | 评分时加 `--previews`，或用 `get_region_previews --scores` 复用已有结果 | 每帧一张带整体、重点和部位分数及部位排名的 JPEG，按组打包 | 已实现 |
+| [评分预览](score_sharpness.py) | 评分时加 `--previews`，或用 `get_region_previews --scores` 复用已有结果 | 每帧一张含评分 EXIF 的全尺寸 PNG，可保存至目录或 ZIP。指定 `--max-side` 时输出轻量 JPEG | 已实现 |
 | [标框抽查](get_region_previews.py) | 清单、照片根目录和区域请求 | 带 G、K 标记的 JPEG 预览及索引 | 按需调用 |
 | [原始像素抽查](get_burst_crops.py) | 清单、照片根目录和区域请求 | 每帧一张 RGBA PNG 和区域索引，打包为 ZIP | 按需调用 |
 

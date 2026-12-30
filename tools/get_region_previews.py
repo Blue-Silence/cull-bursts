@@ -1,4 +1,4 @@
-"""Export low-resolution region overlays for optional visual inspection."""
+"""Export annotation previews or lossless scored review copies."""
 
 import argparse
 import json
@@ -6,8 +6,7 @@ import sys
 from pathlib import Path
 
 from ai_culling.manifest import read_bursts
-from ai_culling.previews import DEFAULT_MAX_SIDE
-from ai_culling.region_previews import write_region_preview_zip
+from ai_culling.region_previews import write_region_previews
 from ai_culling.regions import read_region_request
 
 
@@ -17,10 +16,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON 或本地蒙版 ZIP")
     parser.add_argument("--scores", type=Path, help="同一请求已保存的评分 JSON，直接标注分数和部位排名")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")
-    parser.add_argument("--max-side", type=int, default=DEFAULT_MAX_SIDE, help="预览图长边像素上限")
-    parser.add_argument("-o", "--output", type=Path, help="新 ZIP 文件的路径")
+    parser.add_argument("--max-side", type=int, help="指定后输出 JPEG 缩略图。默认标框图 1536，评分图全尺寸 PNG")
+    parser.add_argument("-o", "--output", type=Path, help="新 ZIP 文件，带评分时也可指定无扩展名的新目录")
     args = parser.parse_args(argv)
-    if args.max_side <= 0:
+    if args.max_side is not None and args.max_side <= 0:
         parser.error("--max-side 必须为正整数")
     try:
         root = args.root.resolve(strict=True)
@@ -37,9 +36,10 @@ def main(argv: list[str] | None = None) -> int:
         suffix = "score_previews" if scores is not None else "region_previews"
         default = root.parent / f"{root.name}_{suffix}" / f"burst_{burst_id:04d}.zip"
         output = args.output or default
-        count = write_region_preview_zip(output, root, groups, **request, max_side=args.max_side,
-                                         scores=scores)
-        print(f"已生成 {output}，第 {burst_id} 组共 {count} 张标框预览")
+        count = write_region_previews(output, root, groups, **request, max_side=args.max_side,
+                                      scores=scores)
+        kind = "评分图" if scores is not None else "标框预览"
+        print(f"已生成 {output}，第 {burst_id} 组共 {count} 张{kind}")
         return 0
     except (OSError, ValueError) as error:
         print(f"错误：{error}", file=sys.stderr)
@@ -52,4 +52,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     raise SystemExit(main())

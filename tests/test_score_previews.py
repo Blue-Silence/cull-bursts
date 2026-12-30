@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageOps, TiffImagePlugin, TiffTags
 
 from ai_culling.region_previews import get_region_previews, write_region_preview_zip
 from ai_culling.sharpness import score_burst
@@ -95,6 +95,36 @@ class ScorePreviewTests(unittest.TestCase):
         with patch("ai_culling.regions._read_frame", side_effect=AssertionError):
             self.assertEqual(self.run_cli(render, "--scores", report, "-o", self.out)[0], 0)
         with ZipFile(generated) as a, ZipFile(self.out) as b:
+            manifest = json.loads(a.read("manifest.json"))
+            self.assertTrue(manifest["full_resolution"])
+            self.assertEqual(manifest["format"], "PNG")
+            self.assertIsNone(manifest["max_side"])
+            for frame in manifest["frames"]:
+                self.assertEqual(frame["oriented_size"], frame["preview_size"])
+                with Image.open(io.BytesIO(a.read(frame["preview"]))) as image:
+                    self.assertEqual(image.format, "PNG")
+                    exif = image.getexif()
+                    self.assertEqual(exif[274], 1)
+                    tiff = io.BytesIO(image.info["exif"].removeprefix(b"Exif\0\0"))
+                    sub = TiffImagePlugin.ImageFileDirectory_v2(ifh=tiff.read(8), group=34665)
+                    tiff.seek(exif[34665])
+                    sub.load(tiff)
+                    self.assertEqual(sub.tagtype[37510], TiffTags.UNDEFINED)
+                    data = exif.get_ifd(34665)[37510]
+                    self.assertEqual(data[:8], b"ASCII\0\0\0")
+                    embedded = json.loads(data[8:])
+                    self.assertEqual(embedded["key_sharpness"], frame["key_sharpness"])
+                    self.assertEqual(embedded["general_sharpness"], frame["general_sharpness"])
+                    self.assertEqual(embedded["scored_count"], 3)
+                    self.assertEqual(embedded["burst_size"], 4)
+                    self.assertEqual(embedded["source"], frame["source"])
+                    self.assertIn("Tenengrad", exif[270])
+                    for saved, record in zip(embedded["region_scores"], frame["regions"], strict=True):
+                        self.assertEqual(saved["region_id"], record["region_id"])
+                        self.assertEqual(saved["label"], record["label"])
+                        self.assertIn(saved["region_id"], bytes(exif[40092]).decode("utf-16le"))
+                        for key, value in record["score"].items():
+                            self.assertEqual(saved[key], value)
             for name in a.namelist():
                 self.assertEqual(a.read(name), b.read(name))
         with patch("tools.score_sharpness.score_burst", side_effect=AssertionError):
@@ -102,6 +132,47 @@ class ScorePreviewTests(unittest.TestCase):
                 self.assertEqual(self.run_cli(score, "--previews", invalid)[0], 1)
         self.assertEqual(self.run_cli(score, "--previews")[0], 0)
         self.assertTrue((self.base / "photos_score_previews" / "burst_0001.zip").exists())
+
+    def test_native_folder_keeps_every_unmarked_pixel_and_omits_private_metadata(self):
+        src = self.root / "c.jpg"
+        exif = Image.Exif()
+        exif[274], exif[315] = 6, "hidden author"
+        exif[34665] = {37510: b"ASCII\0\0\0private note"}
+        image = Image.effect_noise((1200, 2048), 40).convert("RGB")
+        image.save(src, quality=94, exif=exif, icc_profile=b"test-profile")
+        original = src.read_bytes()
+        self.request.write_text(json.dumps({"burst_id": 1, "regions": [
+            {"frame_id": 3, "region_id": "body", "box": [660, 350, 1380, 910]},
+        ]}))
+        output = self.base / "for-review"
+        with patch.object(Image.Image, "thumbnail", side_effect=AssertionError):
+            code, _, err = self.run_cli(score, "--previews", output)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(original, src.read_bytes())
+        self.assertEqual(sorted(p.name for p in output.iterdir()), ["0003_c.png", "manifest.json"])
+        with Image.open(src) as source, Image.open(output / "0003_c.png") as result:
+            native = ImageOps.exif_transpose(source)
+            self.assertEqual(result.size, (2048, 1200))
+            self.assertEqual(result.info["icc_profile"], b"test-profile")
+            self.assertEqual(result.getexif()[274], 1)
+            self.assertNotIn(315, result.getexif())
+            self.assertNotIn(b"private note", result.info["exif"])
+            self.assertIn("Key --", result.getexif()[270])
+            # Text, leaders and contours lie outside these test patches.
+            for box in ((50, 900, 510, 1190), (800, 500, 1250, 790)):
+                self.assertIsNone(ImageChops.difference(native.crop(box), result.crop(box)).getbbox())
+            self.assertIsNotNone(ImageChops.difference(native, result).getbbox())
+        self.assertEqual(self.run_cli(score, "--previews", output)[0], 1)
+
+    def test_native_folder_not_published_after_late_failure(self):
+        result = score_burst(self.root, self.groups, 1, self.regions)
+        result["frames"][-1]["region_scores"][0]["pixels"] += 1
+        path = self.base / "invalid.json"
+        path.write_text(json.dumps(result))
+        output = self.base / "unfinished"
+        self.assertEqual(self.run_cli(render, "--scores", path, "-o", output)[0], 1)
+        self.assertFalse(output.exists())
+        self.assertFalse(list(self.base.glob(".culling-*")))
 
     def test_no_stale_or_incomplete_previews(self):
         result = score_burst(self.root, self.groups, 1, self.regions)

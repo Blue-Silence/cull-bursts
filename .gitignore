@@ -30,6 +30,7 @@ previews/
 crop_request*.json
 region_request*.json
 *_scores/
+*_score_photos/
 sharpness*.json
 region_check*.zip
 *.previews.zip

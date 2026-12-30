@@ -1,11 +1,11 @@
 """Shared packaging for per-frame images with an ordered JSON index."""
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from shutil import copyfileobj
-from tempfile import SpooledTemporaryFile
+from tempfile import SpooledTemporaryFile, TemporaryDirectory
 from zipfile import ZIP_STORED, ZipFile
 
 
@@ -26,16 +26,44 @@ def new_zip(destination: Path) -> Iterator[ZipFile]:
             copyfileobj(buffer, output)
 
 
+def _write_images(
+    write: Callable[[str, bytes], None], header: dict, entries: Iterable[tuple[str, bytes, dict]]
+) -> int:
+    frames = []
+    for name, data, metadata in entries:
+        write(name, data)
+        frames.append(metadata)
+    manifest = {**header, "count": len(frames), "frames": frames}
+    write("manifest.json", (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    return len(frames)
+
+
 def write_image_zip(
     destination: Path, header: dict, entries: Iterable[tuple[str, bytes, dict]]
 ) -> int:
-    frames = []
     with new_zip(destination) as archive:
-        for name, data, metadata in entries:
-            archive.writestr(name, data)
-            frames.append(metadata)
-        manifest = {**header, "count": len(frames), "frames": frames}
-        archive.writestr(
-            "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
-        )
-    return len(frames)
+        return _write_images(archive.writestr, header, entries)
+
+
+def write_image_folder(
+    destination: Path, header: dict, entries: Iterable[tuple[str, bytes, dict]]
+) -> int:
+    """Publish a complete directory so photos can be opened without unzipping."""
+    if destination.exists():
+        raise FileExistsError(f"{destination} 已存在，请指定新目录")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent, prefix=".culling-") as tmp:
+        folder = Path(tmp) / "images"
+        folder.mkdir()
+
+        def write(name: str, data: bytes) -> None:
+            if name != Path(name).name:
+                raise ValueError("评分图文件名无效")
+            with (folder / name).open("xb") as stream:
+                stream.write(data)
+
+        count = _write_images(write, header, entries)
+        if destination.exists():
+            raise FileExistsError(f"{destination} 已存在，请指定新目录")
+        folder.rename(destination)
+        return count

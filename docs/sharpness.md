@@ -1,6 +1,6 @@
 # 在连拍内比较局部锐度
 
-从同一份[区域请求](regions.md)读取每帧的整体和重点区域。矩形、多边形和部位内的并集共用同一套锐度计算。评分只读取本地全分辨率 JPEG，逐帧处理，保留清单中的组号、帧号和文件名。默认返回 JSON。可同时另存带评分的缩略图，原片保持不变。
+从同一份[区域请求](regions.md)读取每帧的整体和重点区域。矩形、多边形和部位内的并集共用同一套锐度计算。评分只读取本地全分辨率 JPEG，逐帧处理，保留清单中的组号、帧号和文件名。默认返回 JSON。可同时另存带评分的全尺寸无损副本，原片保持不变。
 
 ## 调用
 
@@ -30,14 +30,15 @@ for frame in result["frames"]:
 
 ## 保存评分预览
 
-给摄影师复核时，评分命令加 `--previews`。等请求中的各帧全部算完，工具再把分数和排名画到保留完整背景的独立缩略图上，每组一个 ZIP。使用 Direct 区域 JSON 或 SAM 蒙版 ZIP 均可，不重新运行分割或锐度计算。
+给摄影师复核时，评分命令加 `--previews`。请求中的各帧全部算完后，直接从每张原始 JPEG 解码、转正，保留完整背景，在原尺寸上绘制轮廓和评分。每帧输出独立的无损 PNG，保留 ICC 色彩配置。放大到 100% 时，标注覆盖之外的 RGB 像素与本地解码结果相同。查看被文字或线条遮住的细节时仍需打开原片。Direct 请求和 SAM 蒙版包都能使用。
 
 ```powershell
 $req = '..\sample_region_previews\region_request_5513_5514.json'
-.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $req --previews ..\sample_score_previews\pair.zip
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $req --previews ..\sample_score_photos\pair
 ```
 
-- 省略 ZIP 路径时，若同时有 `-o report.json`，预览保存在同目录的 `report.previews.zip`。否则保存在照片根目录旁的 `<目录名>_score_previews/burst_XXXX.zip`。不会覆盖已有文件。可用 `--max-side` 修改默认的 1536 像素长边上限。
+- 传入无扩展名的新目录，可直接逐张对比。也可指定 `.zip` 文件。只加 `--previews` 而不传路径时，有 `-o report.json` 则生成同目录的 `report.previews.zip`，否则生成照片根目录旁的 `<目录名>_score_previews/burst_XXXX.zip`。不会覆盖已有文件或目录。
+- 这批 8256 × 5504 的直升机实拍 PNG 每张约 69 MiB。需要轻量副本时再加 `--max-side 1536`，此时改用不含 EXIF 的 JPEG。未附评分的普通缩略图和标框抽查仍默认长边 1536。
 - 左上角标出文件名、已评分张数与整组张数、整体和重点的 Tenengrad 分数。没有对应区域时用 `--`。标签用短线连接实际轮廓，青色 G 表示整体区域，橙色 K 表示重点区域。一个 `union` 共用一个标签。
 - 部位排名只比较本次请求中类型和 `region_id` 相同的帧。按未舍入的 Tenengrad 降序排列，显示两位小数。相同分数并列，例如 1、1、3。只有一张时不显示名次。若 20 张中只评了两张，`#1/2` 表示在这两张中领先。部位排名仅供复核，选片建议仍需结合其他证据。
 - `manifest.json` 保留每帧的整体与重点评分、选区轮廓和每个部位的 `score`，其中 `tenengrad`、`rank` 和 `count` 分别是原值、名次和可比帧数。标注图只在本地保存，评分 JSON 格式不变。
@@ -45,7 +46,30 @@ $req = '..\sample_region_previews\region_request_5513_5514.json'
 如果已有同一份请求的评分 JSON，可以直接补图。工具会核对组号、帧顺序、文件名、部位、类型、外接矩形和有效像素数。改过原片或蒙版后请重新评分，即使文件名、外接矩形和像素数仍然相同。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $req --scores ..\sample_scores\sharpness_5513_5514.json -o ..\sample_score_previews\pair_review.zip
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $req --scores ..\sample_scores\sharpness_5513_5514.json -o ..\sample_score_photos\pair_review
+```
+
+### 评分副本的 EXIF
+
+只在全尺寸评分 PNG 中写入新 EXIF。原片和原片元数据保持不变。副本的方向为 1，不复制原片的 GPS、备注或其他拍摄信息。即使将一张 PNG 移出目录，也能读取它的评分。
+
+| 字段 | 保存内容 |
+| --- | --- |
+| `ImageDescription` | ASCII 格式的 Tenengrad 摘要，含整体、重点、各部位和排名 |
+| `XPComment` | UTF-16LE 版本的摘要，保留中文部位名 |
+| `ExifIFD.UserComment` | 8 字节编码标记后为 JSON，含组号、帧号、原文件名、已评与整组张数、完整三项分数、像素数、各部位原片坐标和名次 |
+
+各看图软件展示 EXIF 的范围可能不同。也可用 Pillow 直接读取。
+
+```python
+import json
+from PIL import Image, ExifTags
+
+with Image.open("../sample_score_photos/pair/0015_DSC_5513.png") as image:
+    exif = image.getexif()
+    print(exif[ExifTags.Base.ImageDescription])
+    comment = exif.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.UserComment]
+    detail = json.loads(comment[8:])
 ```
 
 ## 如何读结果
@@ -57,7 +81,7 @@ $req = '..\sample_region_previews\region_request_5513_5514.json'
 | `region_scores` | 每个部位按实际蒙版单独统计，含 `region_id`、类型、原片上的半开外接矩形 `source_box` 和截短标志 `clipped` |
 | `key_outside_general_pixels` | 重点框超出整体框的像素数。若大于零，建议查看标框预览。没有整体框时为 `null` |
 
-每个有效评分包含参与统计的像素数 `pixels` 和下列三个独立值。并集内重叠部分只算一次，分部位统计则各自保留。一个部位用 `union` 合并多个形状时，直接在合并后的像素上计算，避免平均各子形状的分数。按同一部位、同一指标在相近内容和导出设置下比较，三项均为越高越锐。不能把分差当成可见细节增加的百分比。
+每个有效评分包含参与统计的像素数 `pixels` 和下列三个独立值。并集内重叠部分只算一次，分部位统计则各自保留。一个部位用 `union` 合并多个形状时，直接在合并后的像素上计算，避免平均各子形状的分数。重点 Tenengrad 对重点区域并集内的每个像素等权，重叠部分只计一次。当前没有按部位重要性加权。按同一部位、同一指标在相近内容和导出设置下比较，三项均为越高越锐。不能把分差当成可见细节增加的百分比。
 
 | 指标 | `masked_sharpness_v1` 的定义 |
 | --- | --- |

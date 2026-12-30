@@ -159,7 +159,7 @@ def _place(record, size, width, height, unit, grid, occupied):
 def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: dict,
                 count: int, total: int) -> None:
     w, h = image.size
-    unit = max(10, min(round(max(w, h) / 82), min(w, h) // 23))
+    unit = max(10, min(68, round(max(w, h) / 82), min(w, h) // 23))
     draw = ImageDraw.Draw(image)
     header = _header(draw, image.size, frame, colors, count, total, unit)
     occupied = [header] if header else []
@@ -189,7 +189,7 @@ def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: di
         record.update(label_box=box, anchor=anchor)
         occupied.append(box)
         color = colors[record["region_type"]]
-        line = max(1, round(unit / 10))
+        line = min(4, max(1, round(unit / 10)))
         draw.line((anchor, end), fill=DARK, width=line + 2)
         draw.line((anchor, end), fill=color, width=line)
         ax, ay = anchor

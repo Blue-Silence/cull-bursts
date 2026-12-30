@@ -20,11 +20,20 @@ class Preview:
     original_size: tuple[int, int]
     orientation: int
     preview_size: tuple[int, int]
-    jpeg: bytes = field(repr=False)
+    data: bytes = field(repr=False)
+    format: str = "JPEG"
+
+    @property
+    def jpeg(self) -> bytes:
+        """Original preview API. Never pass PNG bytes to a JPEG consumer."""
+        if self.format != "JPEG":
+            raise ValueError("全尺寸评分图是 PNG，请使用 .data")
+        return self.data
 
     @property
     def filename(self) -> str:
-        return f"{self.index:04d}_{Path(self.source).stem}.jpg"
+        ext = "png" if self.format == "PNG" else "jpg"
+        return f"{self.index:04d}_{Path(self.source).stem}.{ext}"
 
     def metadata(self) -> dict:
         upright = self.original_size
@@ -41,9 +50,9 @@ class Preview:
         }
 
 
-def load_preview(root: Path, name: str, max_side: int) -> tuple[Image.Image, tuple[int, int], int]:
-    """Decode once at preview scale. The caller may draw overlays before encoding."""
-    if max_side < 1:
+def load_preview(root: Path, name: str, max_side: int | None) -> tuple[Image.Image, tuple[int, int], int]:
+    """Decode an upright JPEG. A native review copy bypasses thumbnailing altogether."""
+    if max_side is not None and max_side < 1:
         raise ValueError("长边必须为正整数")
     root = root.resolve(strict=True)
     source = (root / name).resolve(strict=True)
@@ -54,7 +63,8 @@ def load_preview(root: Path, name: str, max_side: int) -> tuple[Image.Image, tup
         orientation = image.getexif().get(274, 1)
         profile = image.info.get("icc_profile") if image.mode == "RGB" else None
         # Let the JPEG decoder downsample before rotating to limit peak memory.
-        image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS, reducing_gap=1.0)
+        if max_side is not None:
+            image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS, reducing_gap=1.0)
         upright = ImageOps.exif_transpose(image)
         if upright.mode != "RGB":
             upright = upright.convert("RGB")
@@ -66,9 +76,13 @@ def load_preview(root: Path, name: str, max_side: int) -> tuple[Image.Image, tup
 
 
 def encode_preview(
-    image: Image.Image, name: str, index: int, original_size: tuple[int, int], orientation: int
+    image: Image.Image, name: str, index: int, original_size: tuple[int, int], orientation: int,
+    *, score_exif: bytes | None = None,
 ) -> Preview:
     data = io.BytesIO()
+    if score_exif is not None:
+        image.save(data, "PNG", compress_level=2, exif=score_exif, icc_profile=image.info.get("icc_profile"))
+        return Preview(index, name, original_size, orientation, image.size, data.getvalue(), "PNG")
     image.save(data, "JPEG", quality=90, subsampling=0, icc_profile=image.info.get("icc_profile"))
     return Preview(index, name, original_size, orientation, image.size, data.getvalue())
 

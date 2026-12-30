@@ -8,7 +8,7 @@ from pathlib import Path
 from ai_culling.archives import new_folder
 from ai_culling.final_groups import finalize_groups
 from ai_culling.manifest import new_batch_id, read_batch_id, read_bursts, write_bursts
-from ai_culling.region_previews import write_region_previews
+from ai_culling.region_previews import write_final_previews
 from ai_culling.regions import read_region_request
 
 
@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", type=Path, dest="source", help="GPT 复核后、主体补切前的清单")
     parser.add_argument("--scores", type=Path, nargs="+", required=True, help="各组最终评分 JSON，未提供的组沿用原分界")
     parser.add_argument("--previews", type=Path, nargs="+", metavar="REQUEST",
-                        help="要导出评分图的原区域请求 JSON 或蒙版 ZIP，可传多个")
+                        help="原区域请求 JSON 或蒙版 ZIP，可传多个。每个最终组单独保存评分图")
     parser.add_argument("--max-side", type=int, help="改为生成无 EXIF 的 JPEG 小图")
     parser.add_argument("-o", "--output", required=True, type=Path, help="新的结果目录")
     args = parser.parse_args(argv)
@@ -50,8 +50,8 @@ def main(argv: list[str] | None = None) -> int:
                 number = request["burst_id"]
                 if type(number) is not int or number not in named:
                     raise ValueError(f"{path} 缺少对应组的评分")
-                write_region_previews(folder / f"review_{number:04d}", root, groups, **request,
-                                      max_side=args.max_side, scores=named[number])
+                write_final_previews(folder, root, groups, **request, max_side=args.max_side,
+                                     scores=named[number])
         print(f"批次 {batch_id}，{len(groups)} 组补切后共 {len(index)} 组，结果保存在 {args.output}")
         if len(groups) > len(named):
             print(f"其中 {len(groups) - len(named)} 个输入组未提供评分，沿用清单分界", file=sys.stderr)

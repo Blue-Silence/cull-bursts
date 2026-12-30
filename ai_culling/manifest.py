@@ -10,14 +10,24 @@ Bursts = list[list[str]]
 
 
 def new_batch_id() -> str:
-    return f"{date.today():%Y%m%d}-{secrets.randbelow(1_000_000):06d}"
+    return f"{date.today():%y%m%d}-{secrets.randbelow(1000):03d}"
 
 
 def validate_batch_id(value: object) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{8}-[0-9]{6}", value):
-        raise ValueError("batch_id 应为 YYYYMMDD 加连字符和六位数字")
-    date(int(value[:4]), int(value[4:6]), int(value[6:8]))
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{6}-[0-9]{3}|[0-9]{8}-[0-9]{6}", value):
+        raise ValueError("batch_id 应为 YYMMDD 加连字符和三位数字")
+    day = value.split("-")[0]
+    year = int(day[:-4]) + (2000 if len(day) == 6 else 0)
+    date(year, int(day[-4:-2]), int(day[-2:]))
     return value
+
+
+def group_name(batch_id: str, serial: int) -> str:
+    """Short display names even for legacy batches. Compare the full IDs on input."""
+    day, token = validate_batch_id(batch_id).split("-")
+    if type(serial) is not int or serial < 1:
+        raise ValueError("最终组号必须为正整数")
+    return f"{day[-6:]}-{token[-3:]}-{serial:04d}"
 
 
 def read_batch_id(source: Path) -> str | None:

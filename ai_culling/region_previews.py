@@ -1,5 +1,6 @@
 """Lightweight annotation checks and full-resolution, scored review copies."""
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -7,8 +8,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .archives import write_image_folder, write_image_zip
-from .manifest import Bursts
+from .archives import new_folder, write_image_folder, write_image_zip
+from .manifest import Bursts, group_name
 from .previews import DEFAULT_MAX_SIDE, Preview, encode_preview, load_preview
 from .rankings import with_rankings
 from .regions import Box, Size, group_regions, prepare_regions
@@ -155,11 +156,10 @@ def _render_previews(
         yield preview, records
 
 
-def write_region_previews(
-    destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
-    max_side: int | None = None, scores: dict | None = None,
-    key_weights: dict | None = None,
-) -> int:
+def _preview_entries(
+    root: Path, groups: Bursts, burst_id: int, regions: list[dict],
+    max_side: int | None, scores: dict | None, key_weights: dict | None,
+) -> tuple[dict, Iterator[tuple[str, bytes, dict]]]:
     if max_side is None and scores is None:
         max_side = DEFAULT_MAX_SIDE
     if scores is not None:
@@ -189,9 +189,48 @@ def write_region_previews(
                         info[key] = row[key]
             yield p.filename, p.data, info
 
+    return header, entries()
+
+
+def write_final_previews(
+    folder: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
+    scores: dict, max_side: int | None = None, key_weights: dict | None = None,
+) -> int:
+    """Route each frame after ranking the whole request, inside a staged batch folder."""
+    header, entries = _preview_entries(root, groups, burst_id, regions, max_side, scores, key_weights)
+    batch = scores["batch_id"]
+    frames = []
+    for filename, data, info in entries:
+        serial = info["final_group_id"]
+        label = info["group_name"]
+        # Saved reports may retain a legacy name. Never take a free-form path from JSON.
+        if label not in (group_name(batch, serial), f"{batch}-{serial:04d}") or Path(filename).name != filename:
+            raise ValueError("评分图组名或文件名无效")
+        target = folder / label / filename
+        target.parent.mkdir(exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(data)
+        info["preview"] = target.relative_to(folder).as_posix()
+        frames.append(info)
+    with (folder / f"manifest_{burst_id:04d}.json").open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump({**header, "count": len(frames), "frames": frames}, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+    return len(frames)
+
+
+def write_region_previews(
+    destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
+    max_side: int | None = None, scores: dict | None = None,
+    key_weights: dict | None = None,
+) -> int:
+    if not destination.suffix and scores and any("group_name" in row for row in scores["frames"]):
+        with new_folder(destination) as folder:
+            return write_final_previews(folder, root, groups, burst_id, regions, scores=scores,
+                                        max_side=max_side, key_weights=key_weights)
+    header, entries = _preview_entries(root, groups, burst_id, regions, max_side, scores, key_weights)
     if scores is not None and not destination.suffix:
-        return write_image_folder(destination, header, entries())
-    return write_image_zip(destination, header, entries())
+        return write_image_folder(destination, header, entries)
+    return write_image_zip(destination, header, entries)
 
 
 def write_region_preview_zip(

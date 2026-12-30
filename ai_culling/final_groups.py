@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-from .manifest import Bursts, validate_batch_id
+from .manifest import Bursts, group_name
 from .rankings import with_rankings
 from .subjects import split_burst
 
@@ -43,7 +43,6 @@ def finalize_groups(groups: Bursts, reports: Iterable[dict], batch_id: str) -> t
     """Keep request IDs intact for re-rendering. Only final_group_id is global."""
     if not groups:
         raise ValueError("不能为一份空清单编号")
-    validate_batch_id(batch_id)
     by_burst = {}
     for report in reports:
         checked = _checked_report(groups, report, batch_id)
@@ -60,7 +59,7 @@ def finalize_groups(groups: Bursts, reports: Iterable[dict], batch_id: str) -> t
         names = []
         for piece in pieces:
             serial = len(index) + 1
-            identity = {"final_group_id": serial, "group_name": f"{batch_id}-{serial:04d}",
+            identity = {"final_group_id": serial, "group_name": group_name(batch_id, serial),
                         "final_group_size": len(piece)}
             index.append({**identity, "burst_id": number, "sources": piece})
             names.append(identity)

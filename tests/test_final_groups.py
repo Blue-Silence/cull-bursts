@@ -10,7 +10,7 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 from ai_culling.final_groups import finalize_groups
-from ai_culling.manifest import read_batch_id, read_bursts, write_bursts
+from ai_culling.manifest import group_name, new_batch_id, read_batch_id, read_bursts, write_bursts
 from tools.burst_list import main as generate
 from tools.finalize_groups import main as finalize
 from tools.get_region_previews import main as render
@@ -27,13 +27,28 @@ class FinalGroupsTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.source = self.root / "burst_list.txt"
-        self.batch = "20261230-001234"
+        self.batch = "261230-034"
         self.dest = self.root / "final"
 
     def cli(self, command, *args, code=0):
         with redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()):
             actual = command(list(map(str, args)))
         self.assertEqual(actual, code, err.getvalue())
+
+    def test_short_names_and_legacy_batch_identity(self):
+        with patch("ai_culling.manifest.secrets.randbelow", return_value=7) as random:
+            self.assertRegex(new_batch_id(), r"^[0-9]{6}-007$")
+            random.assert_called_once_with(1000)
+        self.assertEqual(group_name("20261230-001234", 4), "261230-234-0004")
+        self.assertEqual(group_name("240229-000", 10000), "240229-000-10000")
+        for bad in ("261330-100", "260229-000", "261230-12", "20261230-123", "../230-123"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                group_name(bad, 1)
+        write_bursts(self.source, [["a.jpg"]], batch_id="20261230-001234")
+        self.assertEqual(read_batch_id(self.source), "20261230-001234")
+        with self.assertRaisesRegex(ValueError, "其他批次"):
+            finalize_groups([["a.jpg"]], [{"method": "masked_sharpness_v1", "burst_id": 1,
+                                            "batch_id": "20261230-101234"}], read_batch_id(self.source))
 
     def test_batch_created_once_and_inherited_after_manual_and_subject_splits(self):
         for name in ("a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"):
@@ -67,14 +82,20 @@ class FinalGroupsTests(unittest.TestCase):
         self.assertEqual(read_bursts(self.dest / "burst_list.txt"),
                          [["a.jpg"], ["b.jpg"], ["c.jpg"], ["d.jpg", "e.jpg"]])
         self.assertEqual([g["group_name"] for g in read(self.dest / "final_groups.json")["groups"]], ordered)
+        self.assertEqual(sorted(d.name for d in self.dest.iterdir() if d.is_dir()),
+                         [ordered[0], ordered[1], ordered[3]])
+        for label, photos in zip((ordered[0], ordered[1], ordered[3]),
+                                 (["0001_a.png"], ["0002_b.png"], ["0001_d.png", "0002_e.png"]), strict=True):
+            self.assertEqual(sorted(p.name for p in (self.dest / label).iterdir()), photos)
         self.cli(finalize, *args, code=1)
         for i, ids in ((1, [1, 2]), (3, [4, 4])):
-            folder = self.dest / f"review_{i:04d}"
             report = self.dest / f"scores_{i:04d}.json"
-            manifest = read(folder / "manifest.json")
+            manifest_file = f"manifest_{i:04d}.json"
+            manifest = read(self.dest / manifest_file)
             self.assertEqual(manifest["batch_id"], self.batch)
             for serial, frame, row in zip(ids, manifest["frames"], read(report)["frames"], strict=True):
-                with Image.open(folder / frame["preview"]) as im:
+                self.assertEqual(Path(frame["preview"]).parent.name, ordered[serial - 1])
+                with Image.open(self.dest / frame["preview"]) as im:
                     exif = im.getexif()
                     payload = json.loads(exif.get_ifd(34665)[37510][8:])
                     for record in (frame, row, payload):
@@ -88,8 +109,17 @@ class FinalGroupsTests(unittest.TestCase):
             copy = self.root / f"again{i}"
             self.cli(render, self.root, "--request", self.root / f"request{i}.json", "--scores", report,
                      "-o", copy)
-            for file in folder.iterdir():
-                self.assertEqual(file.read_bytes(), (copy / file.name).read_bytes())
+            self.assertEqual(read(copy / manifest_file), manifest)
+            for frame in manifest["frames"]:
+                name = frame["preview"]
+                self.assertEqual((self.dest / name).read_bytes(), (copy / name).read_bytes())
+
+        small = self.root / "small"
+        self.cli(finalize, *args[:-1], small, "--max-side", 400)
+        for row in read(small / "manifest_0001.json")["frames"]:
+            with Image.open(small / row["preview"]) as im:
+                self.assertEqual((im.format, im.size), ("JPEG", (400, 250)))
+                self.assertFalse(im.getexif())
 
     def test_partial_scores_preserve_gaps_repeated_paths_and_input(self):
         groups = [["same.jpg"] * 5, ["same.jpg"]]
@@ -102,7 +132,7 @@ class FinalGroupsTests(unittest.TestCase):
         self.assertEqual(report, original)
         self.assertEqual([g["final_group_size"] for g in index], [3, 2, 1])
         self.assertEqual([r["final_group_id"] for r in named[1]["frames"]], [1, 2])
-        for bad in ([report, report], [dict(report, batch_id="20261230-101010")],
+        for bad in ([report, report], [dict(report, batch_id="261230-010")],
                     [dict(report, frames=report["frames"][::-1])], [dict(report, burst_id=3)],
                     [dict(report, subject_groups=[{"frame_ids": [2, 4]}])],
                     [dict(report, subject_split={"count": 4})]):
@@ -125,7 +155,7 @@ class FinalGroupsTests(unittest.TestCase):
             self.assertFalse(self.dest.exists())
         self.cli(finalize, *args)
         self.assertRegex(read(self.dest / "scores_0001.json")["frames"][0]["group_name"],
-                         r"^[0-9]{8}-[0-9]{6}-0001$")
+                         r"^[0-9]{6}-[0-9]{3}-0001$")
         self.assertIsNone(read_batch_id(self.source))
 
         # A named score report can carry the batch even if the original list predates sidecars.

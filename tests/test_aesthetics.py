@@ -92,9 +92,12 @@ class AestheticTests(unittest.TestCase):
                 reason = " ".join(row["aesthetic_reason"].split())
                 self.assertTrue(comment.startswith(f"美学 {rating} | {reason} | 加权特征 "))
                 self.assertTrue(exif[270].startswith(f"Aesthetic {rating} | Weighted Key "))
-                self.assertEqual(raw[:8], b"UNICODE\0")
+                # Honeyview 5.38 expects UTF-16BE. The JSON opening brace follows
+                # the encoding marker directly, with no byte order mark.
+                self.assertTrue(image.info["exif"].startswith(b"Exif\0\0MM\0*"))
+                self.assertEqual(raw[:10], b"UNICODE\0\0{")
                 self.assertEqual(meta["summary"], comment.split(" | Tenengrad")[0])
-                self.assertTrue(raw[8:].decode("utf-16").startswith(
+                self.assertTrue(raw[8:].decode("utf-16be").startswith(
                     '{"summary":"美学 ' + rating + ' | ' + reason))
         self.save(self.sheet, {"frames": [dict(second, aesthetic_score=88)]})
         with patch("ai_culling.regions._read_frame", side_effect=AssertionError):

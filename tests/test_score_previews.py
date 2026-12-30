@@ -230,7 +230,9 @@ class ScorePreviewTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
         self.assertEqual(self.run_cli(render, *args, "--format", "png")[0], 0)
         with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("c.png"))) as image:
-            payload = json.loads(image.getexif().get_ifd(34665)[37510][8:])
+            raw = image.getexif().get_ifd(34665)[37510]
+            self.assertEqual(raw[:10], b"UNICODE\0\0{")
+            payload = json.loads(raw[8:])
             self.assertEqual(payload["aesthetic_reason"], reason)
             self.assertTrue(bytes(image.getexif()[40092]).decode("utf-16le").startswith(
                 f"美学 80/100 #1/1 | {reason} | "))

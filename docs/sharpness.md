@@ -126,7 +126,9 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 
 看图软件可以选字段时，优先查看 `XPComment`。本机 Windows 的 JPEG 文件属性“备注”优先显示 `UserComment`，开头的 `summary` 便于在有限宽度内直接阅读。旧版或超出 JPEG 容量的长记录可能省略这个重复摘要，完整理由和分数仍保留。`XPComment` 不受影响。
 
-`UserComment` 的中文摘要使用 `UNICODE` 标记和带 BOM 的 UTF-16LE。英文摘要和需要节省空间的长记录可沿用 `ASCII` 标记和转义 JSON。新旧记录都可以把标记后的字节直接交给 `json.loads`，无需预先解码。
+`UserComment` 的中文摘要使用 `UNICODE` 标记和无 BOM 的 UTF-16BE，TIFF 目录也采用大端字节序（`MM`）。`XPComment` 保持 UTF-16LE。英文摘要和需要节省空间的长记录可沿用 `ASCII` 标记和转义 JSON。新旧记录都可以把标记后的字节直接交给 `json.loads`，无需预先解码。
+
+在本机 Honeyview 5.38 中查看 JPEG，按 `Tab` 可切换 EXIF 面板。面板的“评论”会显示 `UserComment` 的摘要及后续 JSON。用 DSC_5964 对照时，UTF-16LE 的正文有无 BOM 都出现乱码，改用无 BOM 的 UTF-16BE 后，Honeyview 与 Windows 文件属性均能显示中文。
 
 ```python
 import json

@@ -1,6 +1,5 @@
 """Self-contained TIFF metadata for each full-resolution JPEG or PNG review copy."""
 
-import codecs
 import io
 import json
 from pathlib import Path
@@ -12,11 +11,14 @@ from .rankings import rank_text
 
 # JPEG APP1 has a two-byte length field and a six-byte Exif identifier.
 MAX_JPEG_TIFF_BYTES = 65533 - len(b"Exif\0\0")
+# Honeyview 5.38 reads UNICODE UserComment as big-endian even with a little-endian
+# BOM. Match the TIFF directories to the text. XPComment always stays UTF-16LE.
+_TIFF_ORDER = b"MM"
 
 
 def _comment_ifd(payload: dict, summary: str, offset: int) -> bytes:
     """Windows can show UserComment ahead of XPComment. Lead with the readable summary."""
-    sub = TiffImagePlugin.ImageFileDirectory_v2(group=ExifTags.IFD.Exif)
+    sub = TiffImagePlugin.ImageFileDirectory_v2(prefix=_TIFF_ORDER, group=ExifTags.IFD.Exif)
     # Pillow otherwise infers BYTE for this bytes value. EXIF requires UNDEFINED.
     sub.tagtype[ExifTags.Base.UserComment] = TiffTags.UNDEFINED
 
@@ -25,7 +27,7 @@ def _comment_ifd(payload: dict, summary: str, offset: int) -> bytes:
         if ascii_only:
             raw = b"ASCII\0\0\0" + data.encode("ascii")
         else:
-            raw = b"UNICODE\0" + codecs.BOM_UTF16_LE + data.encode("utf-16le")
+            raw = b"UNICODE\0" + data.encode("utf-16be")
         sub[ExifTags.Base.UserComment] = raw
         return sub.tobytes(offset)
 
@@ -118,7 +120,7 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         payload.update(subject_group=group["id"], subject_group_size=len(group["frame_ids"]),
                        subject_group_count=len(scores["subject_groups"]), key_maxima=group["key_maxima"],
                        subject_match=frame.get("subject_match"), subject_split=scores["subject_split"])
-    exif = TiffImagePlugin.ImageFileDirectory_v2()
+    exif = TiffImagePlugin.ImageFileDirectory_v2(prefix=_TIFF_ORDER)
     exif[ExifTags.Base.Orientation] = 1
     exif[ExifTags.Base.Software] = "AI Culling"
     text = " | ".join(description + details)

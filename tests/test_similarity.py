@@ -40,7 +40,7 @@ class SimilarityTests(unittest.TestCase):
         image.save(path, quality=95, exif=exif)
         return path
 
-    def test_default_catches_gradual_change_and_restarts_count(self):
+    def test_gradual_pan_stays_together_until_frame_limit(self):
         files = [self.save(f"{i}.jpg", f"{i:02}", scene(offset=i * 3)) for i in range(4)]
         a, b, c, d = map(blurred_thumbnail, files)
         for left, right in [(a, b), (b, c), (c, d)]:
@@ -50,7 +50,7 @@ class SimilarityTests(unittest.TestCase):
             code, _, err = run_cli(*self.args, "--max-frames", 3)
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(load.call_count, 4)
-        self.assertEqual(read_bursts(self.output), [["0.jpg", "1.jpg"], ["2.jpg", "3.jpg"]])
+        self.assertEqual(read_bursts(self.output), [["0.jpg", "1.jpg", "2.jpg"], ["3.jpg"]])
         off = self.root / "off.txt"
         with patch("ai_culling.similarity.blurred_thumbnail", side_effect=AssertionError):
             self.assertEqual(run_cli(*self.args, "--no-similarity", "-o", off)[0], 0)
@@ -68,17 +68,21 @@ class SimilarityTests(unittest.TestCase):
         self.assertEqual(run_cli(*self.args, "--min-similarity", ".90", "-o", strict)[0], 0)
         self.assertEqual(read_bursts(strict), [[a.name], [b.name]])
 
-    def test_compare_middle_frame_too_and_reject_exact_threshold(self):
+    def test_only_adjacent_pairs_and_reject_exact_threshold(self):
         for i in range(4):
             self.save(f"{i}.jpg", f"{i:02}", Image.new("L", (96, 64), 20 * i))
 
+        pairs = []
+
         def score(a, b):
-            # Only the second frame conflicts with the fourth.
-            return .80 if (round(a[0, 0]), round(b[0, 0])) == (20, 60) else .96
+            pair = round(a[0, 0]), round(b[0, 0])
+            pairs.append(pair)
+            return .80 if pair == (20, 40) else .96
 
         with patch("ai_culling.similarity.composition_similarity", side_effect=score):
             self.assertEqual(run_cli(*self.args)[0], 0)
-            self.assertEqual(read_bursts(self.output), [["0.jpg", "1.jpg", "2.jpg"], ["3.jpg"]])
+            self.assertEqual(pairs, [(0, 20), (20, 40), (40, 60)])
+            self.assertEqual(read_bursts(self.output), [["0.jpg", "1.jpg"], ["2.jpg", "3.jpg"]])
             relaxed = self.root / "relaxed.txt"
             self.assertEqual(run_cli(*self.args, "--min-similarity", ".79", "-o", relaxed)[0], 0)
             self.assertEqual(len(read_bursts(relaxed)), 1)

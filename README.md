@@ -23,14 +23,14 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-本地实拍样本放在仓库旁的 `sample` 目录。使用其他照片时修改 `$photos`。快门间隔与张数上限必填。这里用相邻快门最多相隔 0.5 秒、每组最多 20 张示范。初分组要求每张新照片与组内每一张的相似度均高于 0.80。可用 `--min-similarity 0.90` 收紧要求，或用 `--no-similarity` 只按时间和张数分组。
+本地实拍样本放在仓库旁的 `sample` 目录。使用其他照片时修改 `$photos`。快门间隔与张数上限必填。这里用相邻快门最多相隔 0.5 秒、每组最多 20 张示范。初分组要求相邻帧的全图相似度高于 0.80，减少追拍时因背景移动造成的拆分。后续主体检查仍比较当前子组内所有先前帧。可用 `--min-similarity 0.90` 收紧要求，或用 `--no-similarity` 只按时间和张数分组。
 
 ```powershell
 $photos = '..\sample'
 .\.venv\Scripts\python.exe -m tools.burst_list generate $photos --max-interval 0.5 --max-frames 20
 ```
 
-样本目录中已保留旧清单。核对当前默认设置生成的 152 个初分组时，使用 `.\.venv\Scripts\python.exe -m tools.burst_list check ..\sample --list ..\sample\burst_list_similarity_080.txt`。旧清单的部位标注依赖原组号和帧号，切换清单时需重新对应。
+样本目录中已保留旧清单。同一批 562 张照片按上述参数初分得到 63 组。核对旧版全图两两比较得到的 152 组时，使用 `.\.venv\Scripts\python.exe -m tools.burst_list check ..\sample --list ..\sample\burst_list_similarity_080.txt`。旧清单的部位标注依赖原组号和帧号，切换清单时需重新对应。
 
 支持在同一目录或连拍中混用 `.jpg`、`.jpeg` 和 `.png`，扩展名不分大小写。导出 PNG 时请选择每通道 8 位并保留 EXIF 拍摄时间和亚秒。没有拍摄时间的照片会在清单末尾单列，可手动分组。16 位 PNG 暂不参与评分。输入格式和评分图输出格式独立。
 

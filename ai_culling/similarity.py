@@ -61,17 +61,16 @@ def split_by_similarity(
             if len(names) == 1:
                 groups.append(names)
                 continue
-            current: list[np.ndarray] = []
+            previous = None
             for name, image in zip(names, thumbnails(names), strict=True):
                 if image is None:
                     groups.append([name])
-                    current.clear()
+                    previous = None
                     continue
-                # Checking only the previous frame would miss gradual changes of view.
-                if (not current or len(current) >= max_frames
-                        or any(composition_similarity(old, image) <= threshold for old in current)):
+                # Panning moves the background. Leave gradual changes to subject review.
+                if (previous is None or len(groups[-1]) >= max_frames
+                        or composition_similarity(previous, image) <= threshold):
                     groups.append([])
-                    current.clear()
                 groups[-1].append(name)
-                current.append(image)
+                previous = image
     return groups

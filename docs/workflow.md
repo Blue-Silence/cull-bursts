@@ -18,7 +18,7 @@ $out = '..\flight_score_photos'
 & $py -X utf8 -m tools.workflow init $photos --task $task -o $out --intent '关注驾驶舱和机身编号' --max-interval 0.5 --max-frames 20
 ```
 
-- 自动初分需要快门间隔和张数上限。`-r` 包含子目录。全画面和主体两次相似度检查均默认开启，阈值各为 0.80。分别用 `--min-similarity`、`--min-subject-similarity` 调节，或用 `--no-similarity`、`--no-subject-split` 关闭。
+- 自动初分需要快门间隔和张数上限。`-r` 包含子目录。全画面和主体两次相似度检查均默认开启，阈值各为 0.80。初分只比较相邻帧的全图，主体补切仍比较当前子组内所有先前帧。已有清单沿用原分界。分别用 `--min-similarity`、`--min-subject-similarity` 调节，或用 `--no-similarity`、`--no-subject-split` 关闭。
 - 有手工清单时将初分参数替换为 `--list 路径`。保留原顺序、重复项、已有分界以及清单旁的批次号。缺少批次号时新建一个。导入清单只跳过初分，主体补切仍可用。
 - 默认读取照片根目录下的 `aesthetics.json`（如有），也可以 `--aesthetics 路径` 指定一份旧表。按原片相对路径带入匹配的行。已有表和清单都不会被修改。
 - `--preview-side` 只设置供 GPT 看图的缩略图长边，默认 1536。最终图默认 JPEG 质量 100、4:4:4。可用 `--format png` 无损输出。最终图保留原片转正后的尺寸。

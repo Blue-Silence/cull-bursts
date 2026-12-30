@@ -45,7 +45,7 @@ def _parser() -> argparse.ArgumentParser:
     similarity = generate.add_mutually_exclusive_group()
     similarity.add_argument(
         "--min-similarity", type=_similarity, default=DEFAULT_MIN_SIMILARITY,
-        help="新照片与组内每张照片的相似度都须高于此值（0 到 1，默认 %(default).2f）",
+        help="相邻两张照片的全图相似度须高于此值（0 到 1，默认 %(default).2f）",
     )
     similarity.add_argument(
         "--no-similarity", dest="min_similarity", action="store_const", const=None,

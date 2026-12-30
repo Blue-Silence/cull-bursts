@@ -13,7 +13,7 @@ from ai_culling.sharpness import score_burst
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="在本地计算整体、重点和各部位的三项锐度指标")
     parser.add_argument("root", type=Path, help="照片根目录")
-    parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON")
+    parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON 或本地蒙版 ZIP")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")
     parser.add_argument("-o", "--output", type=Path, help="另存为新 JSON，默认向标准输出写入 JSON")
     args = parser.parse_args(argv)

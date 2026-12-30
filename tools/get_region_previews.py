@@ -13,7 +13,7 @@ from ai_culling.regions import read_region_request
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="抽查标框位置，蓝色 G 表示整体，橙色 K 表示重点")
     parser.add_argument("root", type=Path, help="照片根目录")
-    parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON")
+    parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON 或本地蒙版 ZIP")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")
     parser.add_argument("--max-side", type=int, default=DEFAULT_MAX_SIDE, help="预览图长边像素上限")
     parser.add_argument("-o", "--output", type=Path, help="新 ZIP 文件的路径")

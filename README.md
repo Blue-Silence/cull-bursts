@@ -95,7 +95,13 @@ $photos = '..\sample'
 
 已完成连拍分组、手改清单检查、独立预览、整体和重点蒙版、三项本地锐度指标，以及两种按需抽查工具。下一步用更多连拍和盲测检验指标与人工判断的一致性。
 
-[可选的 SAM 3.1 本地分割支线](docs/regions.md#可选支线)目前只记录设计。后续可由 GPT 逐个区域选择直接标注或本地辅助分割。现有流程继续独立运行，主线开发无需等待这条支线。
+[可选的 SAM 3.1 本地分割支线](docs/regions.md#可选支线)提供了粗框、采样点和向后跟踪入口，实际模型效果待验证。GPT 可逐个部位选择是否辅助分割。[直升机示例](examples/sam31_request.example.json)中只需给首帧机身画一个粗框，机身编号仍逐帧直接指定。先用以下命令检查提示和跟踪范围，无需安装模型。
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.segment_regions ..\sample --request .\examples\sam31_request.example.json --plan
+```
+
+分割在独立环境运行一次。生成的本地蒙版 ZIP 可作为评分、预览和裁切工具的 `--request` 输入。只使用 Direct 时沿用原有命令和环境。
 
 ## 测试
 

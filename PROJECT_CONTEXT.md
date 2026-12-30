@@ -4,7 +4,7 @@
 
 **本地实拍样本目录为 `D:\AICulling\sample`（从仓库根目录访问 `..\sample`）。** 用户已指定后续开发与实拍验证优先使用这里的 JPEG。562 张照片已导出，首次分组结果在 `..\sample\burst_list.txt`。样本和清单放在仓库外，不纳入 Git。
 
-已按首轮清单生成 58 个独立预览包，位于 `..\sample_previews`。首组第 13、14 张的实拍区域定义与标框检查结果位于 `..\sample_region_previews`，早期原始像素裁切样例位于 `..\sample_crops`。本地评分结果为 `..\sample_scores\sharpness_0001_0013-0014.json`。下一步用更多连拍盲测三项指标。以实际读取的清单为准，不覆盖手工修改。当前工具无需启动 Lightroom Classic（LrC）、配置 MCP、接入模型或解码 RAW。
+已按首轮清单生成 58 个独立预览包，位于 `..\sample_previews`。首组第 13、14 张的实拍区域定义与标框检查结果位于 `..\sample_region_previews`，早期原始像素裁切样例位于 `..\sample_crops`。本地评分结果为 `..\sample_scores\sharpness_0001_0013-0014.json`。下一步用更多连拍盲测三项指标。以实际读取的清单为准，不覆盖手工修改。Direct 流程无需启动 Lightroom Classic（LrC）、配置 MCP、接入模型或解码 RAW。
 
 ## 1. 从哪里接手
 
@@ -16,11 +16,11 @@
 | 分组规则 | [docs/burst-list.md](docs/burst-list.md) 定义了排序、边界判断、清单格式和手工操作 |
 | 可复用的测试样例 | [examples/burst_list.example.txt](examples/burst_list.example.txt) 仅含虚构路径，拍摄时间见分组规范 |
 | 开发顺序 | [tools/README.md](tools/README.md) 列出工具状态和输入输出 |
-| 已实现的入口 | [生成和检查清单](tools/burst_list.py)、[打包独立预览](tools/get_burst_previews.py)、[本地锐度评分](tools/score_sharpness.py)、[标框抽查](tools/get_region_previews.py)、[原始像素抽查](tools/get_burst_crops.py) |
+| 已实现的入口 | [生成和检查清单](tools/burst_list.py)、[打包独立预览](tools/get_burst_previews.py)、[可选的 SAM 3.1 分割](tools/segment_regions.py)、[本地锐度评分](tools/score_sharpness.py)、[标框抽查](tools/get_region_previews.py)、[原始像素抽查](tools/get_burst_crops.py) |
 | 共享代码 | [拍摄时间与分组](ai_culling/bursts.py)、[清单读写](ai_culling/manifest.py)、[预览生成](ai_culling/previews.py)、[区域与蒙版](ai_culling/regions.py)、[裁切](ai_culling/crops.py)、[打包](ai_culling/archives.py) 与[测试](tests/) |
 | 版本管理 | 本地 Git 仓库，分支 `main`。原交接记录的 `f2f07f1` 未在工作目录中找到。本地重建仓库有独立的提交历史，未配置远端。用户以后自行上传，当前无需创建 GitHub 仓库或推送 |
 
-**进度核验。** 文档和目录结构重建于提交 `78c1fe7`。分组、预览、裁切和锐度工具已在实拍 JPEG 上验证，详见第 6 节。尚无自动跟踪、推荐导出、MCP 服务或 LrC 插件。尚未完成多组人工盲测与端到端选片。新会话先用 `git status --short --branch` 和 `git log -3 --oneline` 核对交接之后的变更。
+**进度核验。** 文档和目录结构重建于提交 `78c1fe7`。分组、预览、裁切和锐度工具已在实拍 JPEG 上验证，详见第 6 节。SAM 3.1 跟踪入口待官方权重实测。尚无推荐导出、MCP 服务或 LrC 插件。尚未完成多组人工盲测与端到端选片。新会话先用 `git status --short --branch` 和 `git log -3 --oneline` 核对交接之后的变更。
 
 下文的**已确定**指用户明确选择的方向，**仓库约定**指已写进初始文档、可以据此开发的细节。**待讨论**和**建议**均未定案。决定采用某个方案和已经实现该方案是两件事。
 
@@ -54,11 +54,13 @@
 
 ### 可选技术支线 · Meta SAM 3.1 本地主体分割
 
-**已确定设计方向，尚未实现。** 这条支线只扩展第 3 步的蒙版生成方式，目标是简化复杂主体标注、改善边界精度和跨帧一致性。主线继续推进锐度盲测，现有命令、请求格式和默认依赖保持不变。详见[区域设计](docs/regions.md#可选支线)。
+**已实现可选分割入口和蒙版复用，官方模型尚未实测。** 这条支线只扩展第 3 步。主线继续推进锐度盲测，Direct 请求和默认依赖保持不变。详见[环境、请求和验证命令](docs/regions.md#可选支线)。
 
 - GPT 根据拍摄内容逐个区域决定是否调用 AI。Direct 沿用矩形、多边形、并集和局部挖空。AI-assisted 由 GPT 给粗框或采样点，本地 SAM 3.1 生成像素级蒙版。同一帧可以混用，整体区域和重点区域独立选择。全程 Direct 可完全绕开模型。
-- 辅助分割可从原片适当外扩裁切，再将蒙版映射回原片。可在同一组连拍内尝试跟踪，减少逐帧标注。两种方式共用蒙版统计与锐度评分模块，全分辨率原始像素留在本地计算。
-- 后续仅使用 SAM 3.1 官方预训练模型，在现有实拍样本上验证分割、跟踪和混合选区评分能否工作。暂不进行其他模型选型或横向评测。
+- [分割命令](tools/segment_regions.py)用 `--plan` 检查坐标、清单和跟踪区间。[提示处理](ai_culling/segmentation.py)支持原片外扩裁切和 `track_to` 同组向后跟踪。[推理入口](ai_culling/sam31.py)只加载指定的本地官方 SAM 3.1 权重。缺失目标时停止，重新提示或改用 Direct。
+- 模型与主项目的 NumPy 版本要求不同。分割使用独立环境，输出仅含索引和二值蒙版的本地 ZIP，主环境读取时映射回转正后的原片。预览、裁切和评分均可复用同一份 ZIP，全分辨率原始像素留在本地计算。
+- [第 4 组双帧示例](examples/sam31_request.example.json)在 DSC_5513 上给机身粗框，跟踪至 DSC_5514，机身编号沿用两帧各自的 Direct 多边形。本机通过 79 项离线测试。用手工机身蒙版模拟分割输出，缩放至 2016 × 1387 再映射回原图，与手工原标注的 IoU 分别为 0.997531、0.997514。两帧编号分数与 Direct 一致，核对了预览、裁切透明度和原像素。以上仅验证坐标与评分流程。
+- 下一步在可用的 CUDA 环境中用获准访问的官方 `sam3.1_multiplex.pt` 跑单帧和两帧，检查主体边界、跟踪稳定性及显存占用。当前终端无法下载官方代码和权重，尚未验证本机推理。暂不训练或横向评测其他模型。
 
 ## 4. 首个工具的规格
 
@@ -116,7 +118,7 @@
 | 议题 | 已知边界与未定选项 |
 | --- | --- |
 | 图像传给 GPT 的方式 | 已能按整组或分批返回独立 JPEG 字节。MCP 如何返回多张图、每批张数、缓存和调用成本待评估 |
-| ROI 定位与跨帧对应 | 当前 Direct 逐帧标注，同一部位复用 `region_id`。可选支线已选定 SAM 3.1，具体提示方式、裁切范围和遮挡后的跟踪效果待实拍验证 |
+| ROI 定位与跨帧对应 | Direct 逐帧标注，同一部位复用 `region_id`。SAM 3.1 支线已接入提示与跨帧跟踪，裁切范围和遮挡后的跟踪效果待实拍验证 |
 | 锐度与可视化 | 主要指标的选择、多部位权重、噪声及锐化影响、分数接近时如何复核待验证。锐度热力图、相机 AF 点叠加、2–4 格同步放大是已有使用诉求，尚未定为首版界面要求 |
 | 推荐与人工复核 | 每组固定选几张或动态保留多张、单张组如何推荐、并列或无法判断时如何表达、推荐文件字段及理由放在哪里，均未定。早先“选 3 张”只是场景举例 |
 | RAW、LrC 与 MCP | 第二阶段关注尼康 NEF 等 RAW 输入。是否调用 LrC 导出、如何保留拍摄时间并映射回 RAW、MCP 接口粒度、是否支持旗标、星级或 XMP 回写，尚未确定 |

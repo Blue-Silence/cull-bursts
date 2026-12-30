@@ -61,7 +61,7 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 - `frame.pixels` 为外接矩形内的真实像素，包含框间空隙。可用 `padding` 向四边多读若干原图像素，遇到画面边缘会截短。增加的像素只提供邻域上下文。
 - `general_mask` 覆盖所有整体区域和重点区域的并集。重点部位同时参与整体统计。
 - `key_mask` 只覆盖重点区域的并集。两张蒙版分别对重叠像素去重。
-- `detail_masks[region_id]` 给出多边形或 `union` 在自己的最小外接矩形内的蒙版，与 `local_box` 切片严格对齐。普通矩形没有额外蒙版，整个切片有效。
+- `detail_masks[region_id]` 给出多边形、`union` 或辅助分割结果在自己的最小外接矩形内的蒙版，与 `local_box` 切片严格对齐。普通矩形没有额外蒙版，整个切片有效。
 - `masks.bounds` 记录窗口在原片中的位置。`masks.regions` 保留每个区域的类型、ID、原始输入、原片边界 `source_box` 和当前窗口内边界 `local_box`，便于逐部位统计。
 - `key_outside_general_pixels` 记录重点框超出显式整体框并集的像素数。大于零时建议检查标注。超出的部分仍会加入整体蒙版。
 
@@ -78,32 +78,74 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 ```
 
 - 蓝色 G 为整体框，橙色 K 为重点框。框号按帧、按类型独立编号。以 `region_id` 跨帧对应同一部位。较长的名称或非 ASCII 名称在图上只显示编号，完整名称保存在索引中。
-- ZIP 内每帧一张 JPEG。`manifest.json` 记录标签、类型、区域 ID、原片外接矩形和用于显示的 `preview_box`。多边形和并集另有 `preview_contours`，由实际蒙版缩小后提取，显示分离区域及孔洞。复算使用 `input`，避免引入轮廓简化误差。调整 `--max-side` 只影响预览尺寸，默认长边上限为 1536 像素。
+- ZIP 内每帧一张 JPEG。`manifest.json` 记录标签、类型、区域 ID、原片外接矩形和用于显示的 `preview_box`。多边形和并集另有 `preview_contours`，由实际蒙版缩小后提取，显示分离区域及孔洞。Direct 复算使用 `input`，辅助分割复算使用本地蒙版包，避免引入轮廓简化误差。调整 `--max-side` 只影响预览尺寸，默认长边上限为 1536 像素。
 - `--list` 指定其他清单。省略 `-o` 时写入照片根目录旁的 `<目录名>_region_previews` 目录。已有 ZIP 不会被覆盖。
 
 若要复核像素细节，显式调用 [get_burst_crops](burst-crops.md)。它使用同一份区域定义，只在导出 PNG 时将框外像素清空。只检查重点部位时，向裁切工具提交需要的重点框即可。
 
 ## 可选支线
 
-**Meta SAM 3.1 本地主体分割（设计已记录，尚未实现）。** 目标是减少 GPT 逐帧描画复杂轮廓的工作，提高蒙版精度和跨帧一致性。现有工具只实现了 Direct，当前请求格式和默认依赖保持不变。
+### 用 SAM 3.1 分割和跟踪
 
-### 每个区域独立选择标注方式
-
-GPT 根据缩略图中的拍摄内容和比较意图，为每个区域选择生成蒙版的方式。整体区域（General Region）和重点区域（Key Region）均可任选，同一张照片甚至同一类区域内也能混用。
+GPT 根据缩略图中的拍摄内容，逐个部位选择 Direct 或 AI-assisted。整体区域和重点区域可以独立选择，同一类也能混用。全部使用 Direct 时，直接把原来的 JSON 交给评分或抽查工具。
 
 | 方式 | GPT 提供 | 本地处理 | 适用例子 |
 | --- | --- | --- | --- |
-| Direct（现有） | 矩形或多边形 | 直接生成蒙版，保留并集（Union）和局部挖空 | 风景、建筑局部、机身编号 |
-| AI-assisted（计划） | 目标的粗略矩形或采样点 | 用 SAM 3.1 生成像素级蒙版 | 鸟类、飞机、人物等轮廓复杂的主体 |
+| Direct | 矩形、多边形或并集 | 按原有规则生成蒙版，保留局部孔洞 | 风景、建筑局部、机身编号 |
+| AI-assisted | `sam31` 中的粗框或采样点 | 从原片裁切并调用本地官方 SAM 3.1，可向后跟踪 | 鸟类、飞机、人物 |
 
-例如拍直升机时，可以用 AI-assisted 分割整架飞机，用 Direct 框出白色编号和徽标。拍摄一群鸟时，也可以用 Direct 指定整体范围，只对作为重点的那只鸟使用 AI-assisted。SAM 3.1 是可选依赖，全程使用 Direct 时无需安装、下载权重或加载模型。
+[实拍示例](../examples/sam31_request.example.json)选用第 4 组的 DSC_5513 和 DSC_5514。第 15 帧给直升机一个粗框，跟踪到第 16 帧。两帧的机身编号分别沿用 Direct 多边形。可先在主环境中预检，核对实际文件顺序、转正后的尺寸、原片裁切范围和模型坐标。此命令只读请求、清单和图片头。
 
-### 与现有流程衔接
+```powershell
+$req = '.\examples\sam31_request.example.json'
+.\.venv\Scripts\python.exe -m tools.segment_regions ..\sample --request $req --plan
+```
 
-1. 对需要辅助分割的区域，可在本地从原片裁出比目标稍大的范围，保留周边上下文，让主体占据更多模型输入像素。分割后将蒙版按裁切偏移和缩放关系映射回 EXIF 转正后的原片像素网格。
-2. 同一组连拍可从代表帧给出提示，尝试用 SAM 3.1 跟踪同一主体，逐帧生成对应 `region_id` 的蒙版。遇到遮挡或跟错目标时，可在受影响帧补充提示或改用 Direct。
-3. 两种方式统一输出二值蒙版，沿用现有部位、整体和重点区域的并集与去重规则。复用[本地锐度评分模块](sharpness.md)，在未遮挡的全分辨率原始像素上计算响应，再按蒙版统计。分割输入的缩放只用于模型推理。默认仅向 GPT 返回结构化结果，按需用叠加蒙版的缩略图抽查。
+如果只想分割某个重点部位，也可以给出前景点和背景点。例如，以下记录在驾驶舱附近裁切，提示模型选择前景点所在区域。点位和实际效果需通过预览核对。
 
-### 后续验证范围
+```json
+{
+  "frame_id": 15, "source": "DSC_5513.JPG",
+  "region_id": "cockpit", "region_type": "key", "preview_size": [1536, 1024],
+  "sam31": {"points": [[583, 569, 1], [538, 534, 0]], "crop_box": [480, 480, 690, 660]}
+}
+```
 
-只使用 Meta 的 [SAM 3.1 官方预训练权重](https://huggingface.co/facebook/sam3.1)和[官方实现](https://github.com/facebookresearch/sam3/blob/main/RELEASE_SAM3p1.md)。从现有实拍样本中选一组连拍，检查主体边界、跨帧是否跟对目标，以及混合选区能否直接用于评分即可。暂不训练、微调或开展其他分割模型的选型与横向评测。
+- `sam31` 与 Direct 几何字段互斥。外层 `preview_size` 沿用上文的坐标规则。内部的 `box` 与 `points` 二选一。
+- `box` 使用半开矩形。默认按矩形宽高向每侧外扩 20%，碰到画面边界时截断。用 `padding` 指定 0 到 1 的外扩比例。模型若返回多个目标，取与粗框交并比最大的非空蒙版，要求至少部分重叠。
+- `points` 是整数三元组 `[x, y, label]` 的列表。1 表示前景，0 表示背景，至少一个前景点。按像素中心定位，默认使用整帧。
+- `crop_box` 可为任一种提示显式指定裁切范围，须包含所有提示，不与 `padding` 同用。跟踪时各帧共用同一裁切范围，主体移动较大时请留足空间。
+- `track_to` 是同一组内的结束帧号，包含该帧，省略时只处理当前帧。按清单顺序向后跟踪同一个模型对象 ID，各帧复用同一 `region_id`，要求转正后尺寸一致。缺帧、同名冲突、丢失目标或空蒙版时停止，不用粗框冒充蒙版。跟错目标时，缩短该段，从出错帧重新提示或改用 Direct。
+
+### 独立推理环境
+
+仅分割时需要 [Meta 官方代码](https://github.com/facebookresearch/sam3#installation)和获准访问的 [SAM 3.1 官方预训练权重](https://huggingface.co/facebook/sam3.1)。官方 [sam3 依赖](https://github.com/facebookresearch/sam3/blob/main/pyproject.toml)要求 NumPy 低于 2，主项目使用 NumPy 2。请分开安装，保留主项目的 `.venv` 和 `requirements.txt`。
+
+以下是 Python 3.12 与 [PyTorch CUDA 12.6](https://pytorch.org/get-started/previous-versions/) 的安装示例。需要可联网的兼容 CUDA 环境，尚未在本机 Windows 上验证安装及显存需求。已有可用的官方环境时直接使用其中的 Python，确保它也能导入 Pillow 和 OpenCV。
+
+```powershell
+uv venv --python 3.12 --seed ..\.venv-sam31
+$sam = '..\.venv-sam31\Scripts\python.exe'
+& $sam -m pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu126
+git clone https://github.com/facebookresearch/sam3.git ..\sam3
+& $sam -m pip install -e ..\sam3 "setuptools<82" "Pillow>=10.1" "opencv-python-headless>=4.10,<4.12" einops pycocotools psutil
+& $sam -m pip check
+```
+
+在 Hugging Face 获得权限后，把可信的 `sam3.1_multiplex.pt` 下载到仓库外，例如 `..\models`。用 `--checkpoint` 或环境变量 `SAM31_CHECKPOINT` 指向本地文件。工具不自动下载模型。首次实测可先去掉 `track_to` 验证单帧，然后再用完整示例验证跟踪。
+
+```powershell
+$req = '.\examples\sam31_request.example.json'
+$masks = '..\sample_masks\sam31_5513_5514.zip'
+& $sam -m tools.segment_regions ..\sample --request $req --checkpoint ..\models\sam3.1_multiplex.pt -o $masks
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $masks -o ..\sample_region_previews\sam31_5513_5514.zip
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $masks
+```
+
+### 蒙版复用和验证
+
+`tools.segment_regions` 按 EXIF 转正原片，从原片裁出指定窗口。供模型使用的临时 JPEG 长边至多 2016 像素，按清单顺序编号，结束时清理。本地 ZIP 只含 `regions.json` 和单通道 1 位 PNG 蒙版，不含照片。索引中保留 Direct 几何、照片相对路径、提示帧号、裁切范围及原片尺寸。原始提示保存在输入 JSON 中。已有 ZIP 不会被覆盖。
+
+`get_region_previews`、`get_burst_crops` 和 `score_sharpness` 都能直接读取蒙版 ZIP。使用时校验文件名与转正后尺寸，以最近邻插值将二值蒙版还原到原图像素网格，再按裁切偏移定位。各部位继续沿用整体、重点、并集与去重规则。锐度始终在未经缩放、未经遮挡的本地原片像素上计算。正常只返回结构化结果。
+
+模型实测时先看两帧叠加预览，重点检查机身轮廓、尾桨开口、起落架和跨帧对应，再确认编号和整体评分可分别读取。离线测试使用已知蒙版验证处理流程，无法判断模型的边界质量和跟踪稳定性。暂不训练、微调或横向评测其他模型。

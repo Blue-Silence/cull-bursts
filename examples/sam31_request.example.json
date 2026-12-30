@@ -1,0 +1,20 @@
+{
+  "burst_id": 4,
+  "regions": [
+    {
+      "frame_id": 15, "source": "DSC_5513.JPG", "region_type": "general",
+      "region_id": "airframe", "preview_size": [1536, 1024],
+      "sam31": {"box": [470, 220, 1255, 760], "padding": 0.12, "track_to": 16}
+    },
+    {
+      "frame_id": 15, "source": "DSC_5513.JPG", "region_type": "key",
+      "region_id": "number", "preview_size": [1536, 1024],
+      "polygon": [[560, 601], [625, 589], [636, 657], [570, 669]]
+    },
+    {
+      "frame_id": 16, "source": "DSC_5514.JPG", "region_type": "key",
+      "region_id": "number", "preview_size": [1536, 1024],
+      "polygon": [[540, 587], [605, 575], [616, 643], [550, 655]]
+    }
+  ]
+}

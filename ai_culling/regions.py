@@ -1,10 +1,12 @@
 """Shared region definitions, native-resolution masks and local pixel access."""
 
+import io
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
 from PIL import Image, ImageOps
 
@@ -51,8 +53,33 @@ class RegionFrame:
     masks: RegionMasks
 
 
-def read_region_request(path: Path) -> dict:
-    request = json.loads(path.read_text(encoding="utf-8-sig"))
+@dataclass(frozen=True)
+class _PackedMask:
+    metadata: dict
+    png: bytes = field(repr=False)
+
+    def raster(self, size: Size) -> tuple[Box, bool, Image.Image]:
+        if _size(self.metadata.get("oriented_size"), "oriented_size") != size:
+            raise ValueError("蒙版与转正后的原片尺寸不符")
+        crop, clipped, _ = _shape({"box": self.metadata.get("crop_box")}, size, None)
+        if clipped:
+            raise ValueError("蒙版裁切范围超出画面")
+        x, y, right, bottom = crop
+        expected = _size(self.metadata.get("mask_size"), "mask_size")
+        with Image.open(io.BytesIO(self.png), formats=["PNG"]) as image:
+            if (image.mode != "1" or image.size != expected
+                    or image.width > right - x or image.height > bottom - y):
+                raise ValueError("二值 PNG 蒙版格式或尺寸与索引不符")
+            native = image.resize((right - x, bottom - y), Image.Resampling.NEAREST)
+        bounds = native.getbbox()
+        if bounds is None:
+            raise ValueError("蒙版为空")
+        left, top, right, bottom = bounds
+        return (x + left, y + top, x + right, y + bottom), False, native.crop(bounds).convert("L")
+
+
+def _parse_request(data: str) -> dict:
+    request = json.loads(data)
     if not isinstance(request, dict) or set(request) != {"burst_id", "regions"}:
         raise ValueError("请求应为包含 burst_id 和 regions 的 JSON 对象")
     burst_id = request["burst_id"]
@@ -61,8 +88,30 @@ def read_region_request(path: Path) -> dict:
     return request
 
 
+def read_region_request(path: Path) -> dict:
+    """Only read masks inside the bundle. Never extract or follow external paths."""
+    if path.suffix.lower() != ".zip":
+        return _parse_request(path.read_text(encoding="utf-8-sig"))
+    try:
+        with ZipFile(path) as archive:
+            request = _parse_request(archive.read("regions.json").decode("utf-8-sig"))
+            if not isinstance(request["regions"], list):
+                raise ValueError("regions 应为列表")
+            for region in request["regions"]:
+                if not isinstance(region, dict) or "mask" not in region:
+                    continue
+                meta = region["mask"]
+                if (not isinstance(meta, dict) or not isinstance(meta.get("file"), str)
+                        or not region.get("source") or region.keys() & GEOMETRY_KEYS):
+                    raise ValueError("蒙版需要独立的几何定义和原片路径")
+                region["mask"] = _PackedMask(meta, archive.read(meta["file"]))
+            return request
+    except (BadZipFile, KeyError, RuntimeError) as error:
+        raise ValueError(f"蒙版包无效或缺少文件：{error}") from error
+
+
 def group_regions(
-    groups: Bursts, burst_id: int, regions: list[dict]
+    groups: Bursts, burst_id: int, regions: list[dict], *, allow_sam31: bool = False
 ) -> Iterator[tuple[int, str, list[dict]]]:
     """Bind the request to the current list before reading any pixels."""
     if type(burst_id) is not int or not 1 <= burst_id <= len(groups):
@@ -72,8 +121,15 @@ def group_regions(
     group = groups[burst_id - 1]
     by_frame: dict[int, dict[str, dict]] = {}
     allowed = {"frame_id", "region_id", "source", "region_type"} | GEOMETRY_KEYS
+    if allow_sam31:
+        allowed.add("sam31")
     for pos, region in enumerate(regions, 1):
-        if not isinstance(region, dict) or region.keys() - allowed:
+        if not isinstance(region, dict):
+            raise ValueError(f"第 {pos} 个区域格式不正确或包含未知字段")
+        if "sam31" in region and not allow_sam31:
+            raise ValueError("请先用 tools.segment_regions 分割，再传入生成的蒙版 ZIP")
+        extra = region.keys() - allowed
+        if extra and not (extra == {"mask"} and isinstance(region.get("mask"), _PackedMask)):
             raise ValueError(f"第 {pos} 个区域格式不正确或包含未知字段")
         index = region.get("frame_id")
         if type(index) is not int or not 1 <= index <= len(group):
@@ -165,13 +221,24 @@ def _local(box: Box, x: int, y: int) -> Box:
     return box[0] - x, box[1] - y, box[2] - x, box[3] - y
 
 
-def _geometry(region: dict, size: Size) -> tuple[Box, bool, Image.Image | None]:
+def preview_space(region: dict, size: Size) -> Size | None:
     preview = None
     if "preview_size" in region:
         preview = _size(region["preview_size"], "preview_size")
         # A proportional preview can differ by one pixel due to rounding.
         if abs(size[0] * preview[1] - size[1] * preview[0]) > max(size):
             raise ValueError("preview_size 与转正后的原片比例不符，请检查方向和尺寸")
+    return preview
+
+
+def _geometry(region: dict, size: Size) -> tuple[Box, bool, Image.Image | None]:
+    if "sam31" in region:
+        raise ValueError("请先用 tools.segment_regions 生成蒙版")
+    if "mask" in region:
+        if not isinstance(region["mask"], _PackedMask) or region.keys() & GEOMETRY_KEYS:
+            raise ValueError("蒙版必须单独从蒙版包读取")
+        return region["mask"].raster(size)
+    preview = preview_space(region, size)
     if "union" not in region:
         return _shape(region, size, preview)
     parts = region["union"]
@@ -215,7 +282,8 @@ def prepare_regions(
         records.append({
             "region_id": region_id,
             "region_type": region.get("region_type", "general"),
-            "input": {k: v for k, v in region.items() if k in GEOMETRY_KEYS},
+            "input": ({"mask": region["mask"].metadata} if "mask" in region else
+                      {k: v for k, v in region.items() if k in GEOMETRY_KEYS}),
             "source_box": box,
             "clipped": clipped,
         })

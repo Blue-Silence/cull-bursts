@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import cv2
+import numpy as np
 from PIL import Image, ImageOps
 
 from .archives import new_zip
@@ -28,6 +30,8 @@ class Job:
     oriented_size: Size
     crop_box: Box
     prompt: dict
+    fill_hole_area: int | None = None
+    dilate_px: int | None = None
 
 
 def _photo(root: Path, name: str) -> Path:
@@ -46,8 +50,11 @@ def _prompt(region: dict, size: Size) -> tuple[Box, dict]:
     spec = region["sam31"]
     if region.keys() & (GEOMETRY_KEYS - {"preview_size"}):
         raise ValueError("同一部位不能同时指定 Direct 形状和 sam31")
-    if spec.keys() - {"box", "points", "crop_box", "padding", "track_to"}:
+    if spec.keys() - {"box", "points", "crop_box", "padding", "track_to", "fill_hole_area", "dilate_px"}:
         raise ValueError("sam31 包含未知字段")
+    for key, limit in (("fill_hole_area", MAX_SIDE ** 2), ("dilate_px", 16)):
+        if key in spec and (type(spec[key]) is not int or not 0 <= spec[key] <= limit):
+            raise ValueError(f"{key} 应为 0 到 {limit} 之间的整数")
     if ("box" in spec) == ("points" in spec):
         raise ValueError("sam31 应指定 box 或 points 其中一项")
     preview = preview_space(region, size) or size
@@ -130,7 +137,7 @@ def plan_regions(
             except ValueError as error:
                 raise ValueError(f"第 {index} 张区域 {rid}：{error}") from error
             jobs.append(Job(rid, item.get("region_type", "general"), index, sources,
-                            size, crop, prompt))
+                            size, crop, prompt, spec.get("fill_hole_area"), spec.get("dilate_px")))
             used.update((frame, rid) for frame in range(index, end + 1))
     if not jobs:
         raise ValueError("没有 sam31 提示，Direct 请求可直接用于评分或抽查")
@@ -149,6 +156,37 @@ def _prepare_images(root: Path, job: Job, directory: Path) -> Size:
         tile.info.clear()
         tile.save(directory / f"{offset:05d}.jpg", quality=98, subsampling=0)
     return tile.size
+
+
+def _refine_mask(mask: Image.Image, job: Job) -> tuple[Image.Image, dict]:
+    """Only add pixels. Work on the returned tile, before mapping to the original."""
+    pixels = np.array(mask, dtype=np.uint8)
+    area = cv2.countNonZero(pixels)
+    limit = job.fill_hole_area if job.fill_hole_area is not None else area // 1000
+    # A one-pixel rim can dominate a small feature. Leave those edges alone by default.
+    radius = job.dilate_px if job.dilate_px is not None else int(area >= 256 ** 2)
+    settings = {"fill_hole_area": limit, "dilate_px": radius}
+    if not limit and not radius:
+        return mask, settings
+
+    # Background connected to any tile edge is exterior, even if the subject
+    # crosses the crop and separates it into multiple components.
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(1 - pixels, connectivity=8)
+    exterior = np.zeros(count, dtype=bool)
+    exterior[labels[[0, -1], :]] = True
+    exterior[labels[:, [0, -1]]] = True
+    exterior[0] = False  # original foreground
+    if limit:
+        fill = ~exterior & (stats[:, cv2.CC_STAT_AREA] <= limit)
+        fill[0] = False
+        pixels[fill[labels]] = 1
+    if radius:
+        diameter = 2 * radius + 1
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (diameter, diameter))
+        # Preserve large openings (e.g. a tail rotor) even at their edges.
+        expanded = cv2.dilate(pixels, kernel)
+        np.copyto(pixels, expanded, where=exterior[labels])
+    return Image.fromarray(pixels.astype(bool)), settings
 
 
 def write_masks(
@@ -172,6 +210,7 @@ def write_masks(
                     index = job.frame_id + offset
                     if mask.mode != "1" or mask.size != expected or not mask.getbbox():
                         raise ValueError(f"{source} 区域 {job.region_id} 的二值蒙版为空或尺寸错误")
+                    mask, settings = _refine_mask(mask, job)
                     filename = f"masks/{number:04d}_{index:04d}.png"
                     with archive.open(filename, "w") as stream:
                         mask.save(stream, "PNG")
@@ -180,7 +219,7 @@ def write_masks(
                         "region_type": job.region_type,
                         "mask": {"file": filename, "oriented_size": job.oriented_size,
                                  "crop_box": job.crop_box, "seed_frame": job.frame_id,
-                                 "model": "sam3.1", "mask_size": expected},
+                                 "model": "sam3.1", "mask_size": expected, **settings},
                     })
         regions.sort(key=lambda r: r["frame_id"])
         request = {"burst_id": burst_id, "regions": regions}

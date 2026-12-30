@@ -16,7 +16,7 @@ from ai_culling.crops import get_burst_crops
 from ai_culling.region_previews import get_region_previews
 from ai_culling.regions import get_region_frames, read_region_request
 from ai_culling.sam31 import Sam31
-from ai_culling.segmentation import plan_regions, write_masks
+from ai_culling.segmentation import _refine_mask, plan_regions, write_masks
 from ai_culling.sharpness import score_burst
 from tests.test_crops import make_photo
 from tools.segment_regions import main
@@ -72,6 +72,66 @@ class SegmentationTests(unittest.TestCase):
         result = score_burst(self.root, self.groups, **read_region_request(self.out))["frames"][0]
         self.assertEqual(result["key_sharpness"]["pixels"], 400)
         self.assertEqual(result["general_sharpness"]["pixels"], 6000)
+
+    def test_refinement_only_adds_foreground_and_preserves_large_openings(self):
+        [job], _ = self.plan()
+        mask = np.zeros((380, 420), bool)
+        mask[30:350, 30:390] = True
+        mask[75:85, 75:85] = False  # small lettering
+        mask[120:170, 195:245] = False  # real opening
+        mask[8, 210] = True  # detached fine detail
+        refined, settings = _refine_mask(Image.fromarray(mask), job)
+        self.assertEqual(settings, {"fill_hole_area": int(mask.sum()) // 1000, "dilate_px": 1})
+        self.assertEqual(refined.mode, "1")
+        new = np.asarray(refined)
+        self.assertTrue(new[mask].all())
+        self.assertTrue(new[75:85, 75:85].all())
+        self.assertFalse(new[120:170, 195:245].any())
+        self.assertTrue(new[29, 150])
+        self.assertFalse(new[28, 150])
+
+    def test_small_holes_exclude_every_border_and_diagonally_connected_gaps(self):
+        spec = {"box": [0, 0, 30, 50], "fill_hole_area": 4, "dilate_px": 0}
+        [job], _ = self.plan(dict(self.seed, sam31=spec))
+        mask = np.ones((10, 12), bool)
+        mask[0, 0] = mask[1, 1] = mask[9, 6] = mask[4, 0] = mask[5, 11] = False
+        mask[4:6, 4:6] = False
+        expected = mask.copy()
+        expected[4:6, 4:6] = True
+        new, _ = _refine_mask(Image.fromarray(mask), job)
+        np.testing.assert_array_equal(new, expected)
+
+    def test_per_region_options_are_applied_once_before_packaging(self):
+        spec = {"points": [[12, 20, 1]], "fill_hole_area": 0}
+        body = dict(self.seed, sam31=dict(spec, dilate_px=0))
+        eye = dict(self.seed, region_id="eye", region_type="key", sam31=dict(spec, dilate_px=2))
+        jobs, direct = self.plan(body, eye)
+        mask = Image.new("1", (60, 100))
+        mask.paste(1, (20, 30, 40, 50))
+        mask.putpixel((28, 37), 0)
+
+        def predict(folder, prompt, count):
+            self.assertFalse({"fill_hole_area", "dilate_px"} & prompt.keys())
+            return [mask]
+
+        write_masks(self.out, self.root, 1, jobs, direct, predict)
+        request = read_region_request(self.out)
+        packed = [r["mask"] for r in request["regions"]]
+        self.assertEqual([m.metadata["dilate_px"] for m in packed], [0, 2])
+        self.assertEqual([m.metadata["fill_hole_area"] for m in packed], [0, 0])
+        with Image.open(io.BytesIO(packed[0].png)) as unchanged:
+            np.testing.assert_array_equal(unchanged, mask)
+        for _ in range(2):
+            frame = next(get_region_frames(self.root, self.groups, **request))
+            self.assertEqual(frame.masks.bounds, (18, 28, 42, 52))
+            self.assertEqual(frame.masks.detail_masks["body"].histogram()[255], 399)
+            self.assertEqual(frame.masks.detail_masks["eye"].getpixel((10, 9)), 0)
+
+    def test_invalid_refinement_settings_rejected_before_inference(self):
+        for key, value in [("fill_hole_area", -1), ("fill_hole_area", 1.5),
+                           ("dilate_px", True), ("dilate_px", 17), ("dilate_px", None)]:
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                self.plan(dict(self.seed, sam31={"box": [0, 0, 15, 15], key: value}))
 
     def test_sparse_extremities_do_not_rescale_subject_or_change_native_masks(self):
         regions = [dict(self.seed, frame_id=i, source=name,

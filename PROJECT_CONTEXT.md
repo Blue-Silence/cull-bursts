@@ -72,6 +72,8 @@
 - [第 4 组双帧示例](examples/sam31_request.example.json)在 DSC_5513 和 DSC_5514 上分别给机身粗框，机身编号沿用各自的 Direct 多边形。早期离线验证用手工机身蒙版模拟分割输出，缩放至 2016 × 1387 再映射回原图，与手工原标注的 IoU 分别为 0.997531、0.997514。两帧编号分数与 Direct 一致，核对了预览、裁切透明度和原像素。以上仅验证坐标与评分流程。
 - 本机使用 `..\.venv-sam31\Scripts\python.exe` 和 `.\models\sam3.1_multiplex.pt`。2026-12-30 在 RTX 3070 Laptop 上验证 5 组 11 张，7 张用框，4 张用前背景点。每张独立分割机身，驾驶舱与编号或舷窗用 Direct，所有照片均导出全尺寸评分 JPEG 并核对 EXIF。任务在 `..\sample_sam31_independent.culling`，结果在 `..\sample_sam31_independent_review`，原比例透明裁切和蒙版包在 `..\sample_sam31_independent`。
 - 单框未命中时使用同一矩形的角点提示重试一次。点提示初始化独立帧缓存。同一 Workflow 实例可复用权重，不共享照片状态。部分细桨叶有断裂和漏分。单一 SAM 主体的相似度对齐降低了稀疏边缘对缩放的影响，保留原始蒙版计算锐度。跨题材可靠性仍待验证，暂不训练或横向评测其他模型。
+- [SAM 蒙版填孔与外扩](docs/regions.md#sam-蒙版填孔与外扩)在输出二值蒙版后、写入 ZIP 前执行一次。SAM 内置填孔在本机触发 Triton 编译错误，且内置逻辑会同时清除小块前景。现用 OpenCV 仅补小孔并向外扩展，默认保留大开口及原有前景。`sam31.fill_hole_area` 和 `sam31.dilate_px` 均可按部位单独关闭。
+- 同一批 11 张用原提示重跑后，DSC_6013 的机身编号区漏分从 9,413 / 91,282 像素降至 0。仅填孔和外扩 1、2、3 个蒙版像素时，整体 Tenengrad 相对旧版的最大变化分别为 0.09%、8.63%、18.88%、23.19%。选择默认外扩一像素，小选区默认不扩。5 组排名均未变。保留旧结果，新任务在 `..\sample_sam31_refined.culling`，蒙版与裁切在 `..\sample_sam31_refined`，评分照片在 `..\sample_sam31_refined_review`。
 
 ## 4. 首个工具的规格
 

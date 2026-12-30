@@ -85,7 +85,7 @@ class FinalGroupsTests(unittest.TestCase):
         self.assertEqual(sorted(d.name for d in self.dest.iterdir() if d.is_dir()),
                          [ordered[0], ordered[1], ordered[3]])
         for label, photos in zip((ordered[0], ordered[1], ordered[3]),
-                                 (["0001_a.png"], ["0002_b.png"], ["0001_d.png", "0002_e.png"]), strict=True):
+                                 (["0001_a.jpg"], ["0002_b.jpg"], ["0001_d.jpg", "0002_e.jpg"]), strict=True):
             self.assertEqual(sorted(p.name for p in (self.dest / label).iterdir()), photos)
         self.cli(finalize, *args, code=1)
         for i, ids in ((1, [1, 2]), (3, [4, 4])):
@@ -96,6 +96,7 @@ class FinalGroupsTests(unittest.TestCase):
             for serial, frame, row in zip(ids, manifest["frames"], read(report)["frames"], strict=True):
                 self.assertEqual(Path(frame["preview"]).parent.name, ordered[serial - 1])
                 with Image.open(self.dest / frame["preview"]) as im:
+                    self.assertEqual(im.format, "JPEG")
                     exif = im.getexif()
                     payload = json.loads(exif.get_ifd(34665)[37510][8:])
                     for record in (frame, row, payload):
@@ -114,6 +115,15 @@ class FinalGroupsTests(unittest.TestCase):
                 name = frame["preview"]
                 self.assertEqual((self.dest / name).read_bytes(), (copy / name).read_bytes())
 
+        lossless = self.root / "png"
+        self.cli(finalize, *args[:-1], lossless, "--format", "png")
+        self.assertEqual(read(lossless / "scores_0001.json"), read(self.dest / "scores_0001.json"))
+        self.assertEqual(read(lossless / "final_groups.json"), read(self.dest / "final_groups.json"))
+        for frame in read(lossless / "manifest_0001.json")["frames"]:
+            png = Path(frame["preview"])
+            with Image.open(lossless / png) as img, Image.open(self.dest / png.with_suffix(".jpg")) as jpg:
+                self.assertEqual(img.format, "PNG")
+                self.assertEqual(img.info["exif"], jpg.info["exif"])
         small = self.root / "small"
         self.cli(finalize, *args[:-1], small, "--max-side", 400)
         for row in read(small / "manifest_0001.json")["frames"]:

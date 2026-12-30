@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from PIL import Image, ImageChops, ImageDraw, ImageOps, TiffImagePlugin, TiffTags
+from PIL import Image, ImageChops, ImageDraw, ImageOps, JpegImagePlugin, TiffImagePlugin, TiffTags
 
 from ai_culling.region_previews import get_region_previews, write_region_preview_zip
 from ai_culling.sharpness import score_burst
@@ -98,14 +98,20 @@ class ScorePreviewTests(unittest.TestCase):
         with ZipFile(generated) as a, ZipFile(self.out) as b:
             manifest = json.loads(a.read("manifest.json"))
             self.assertTrue(manifest["full_resolution"])
-            self.assertEqual(manifest["format"], "PNG")
+            self.assertEqual(manifest["format"], "JPEG")
+            self.assertEqual((manifest["jpeg_quality"], manifest["jpeg_subsampling"]), (100, "4:4:4"))
             self.assertIsNone(manifest["max_side"])
             self.assertEqual(manifest["rank_scope"], "subject_group")
             self.assertEqual([g["frame_ids"] for g in manifest["subject_groups"]], [[1, 2], [3]])
             for frame in manifest["frames"]:
                 self.assertEqual(frame["oriented_size"], frame["preview_size"])
                 with Image.open(io.BytesIO(a.read(frame["preview"]))) as image:
-                    self.assertEqual(image.format, "PNG")
+                    self.assertEqual(image.format, "JPEG")
+                    self.assertTrue(frame["preview"].endswith(".jpg"))
+                    self.assertEqual(JpegImagePlugin.get_sampling(image), 0)
+                    self.assertEqual(set(image.quantization), {0, 1})
+                    for table in image.quantization.values():
+                        self.assertEqual(table, [1] * 64)
                     exif = image.getexif()
                     self.assertEqual(exif[274], 1)
                     tiff = io.BytesIO(image.info["exif"].removeprefix(b"Exif\0\0"))
@@ -150,7 +156,7 @@ class ScorePreviewTests(unittest.TestCase):
         self.assertEqual(self.run_cli(score, "--previews")[0], 0)
         self.assertTrue((self.base / "photos_score_previews" / "burst_0001.zip").exists())
 
-    def test_native_folder_keeps_every_unmarked_pixel_and_omits_private_metadata(self):
+    def test_optional_png_preserves_pixels_and_default_jpeg_has_same_profile_and_exif(self):
         src = self.root / "c.jpg"
         exif = Image.Exif()
         exif[274], exif[315] = 6, "hidden author"
@@ -163,12 +169,23 @@ class ScorePreviewTests(unittest.TestCase):
         ]}))
         output = self.base / "for-review"
         with patch.object(Image.Image, "thumbnail", side_effect=AssertionError):
-            code, _, err = self.run_cli(score, "--previews", output)
+            code, _, err = self.run_cli(score, "--previews", output, "--format", "png")
         self.assertEqual(code, 0, err)
         self.assertEqual(original, src.read_bytes())
         self.assertEqual(sorted(p.name for p in output.iterdir()), ["0003_c.png", "manifest.json"])
+        manifest = json.loads((output / "manifest.json").read_bytes())
+        self.assertEqual(manifest["format"], "PNG")
+        self.assertNotIn("jpeg_quality", manifest)
+        default = self.base / "jpeg"
+        self.assertEqual(self.run_cli(score, "--previews", default)[0], 0)
         with Image.open(src) as source, Image.open(output / "0003_c.png") as result:
             native = ImageOps.exif_transpose(source)
+            self.assertEqual(result.format, "PNG")
+            with Image.open(default / "0003_c.jpg") as jpeg:
+                self.assertEqual(jpeg.format, "JPEG")
+                self.assertEqual(jpeg.size, result.size)
+                self.assertEqual(jpeg.info["icc_profile"], result.info["icc_profile"])
+                self.assertEqual(jpeg.info["exif"], result.info["exif"])
             self.assertEqual(result.size, (2048, 1200))
             self.assertEqual(result.info["icc_profile"], b"test-profile")
             self.assertEqual(result.getexif()[274], 1)
@@ -180,6 +197,22 @@ class ScorePreviewTests(unittest.TestCase):
                 self.assertIsNone(ImageChops.difference(native.crop(box), result.crop(box)).getbbox())
             self.assertIsNotNone(ImageChops.difference(native, result).getbbox())
         self.assertEqual(self.run_cli(score, "--previews", output)[0], 1)
+
+    def test_oversize_jpeg_exif_rejects_partial_export_and_png_keeps_everything(self):
+        scores = score_burst(self.root, self.groups, 1, self.regions)
+        reason = "说明" * 5000
+        scores["frames"][-1].update(aesthetic_score=80, aesthetic_reason=reason)
+        report = self.base / "long.json"
+        report.write_text(json.dumps(scores))
+        args = ("--scores", report, "-o", self.out)
+        code, _, error = self.run_cli(render, *args)
+        self.assertEqual(code, 1)
+        self.assertIn("--format png", error)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.run_cli(render, *args, "--format", "png")[0], 0)
+        with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("0003_c.png"))) as image:
+            payload = json.loads(image.getexif().get_ifd(34665)[37510][8:])
+            self.assertEqual(payload["aesthetic_reason"], reason)
 
     def test_weighted_request_and_saved_legacy_scores_agree(self):
         regions = self.regions + [

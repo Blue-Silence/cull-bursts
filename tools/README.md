@@ -9,7 +9,7 @@
 | [锐度分析](score_sharpness.py) | 清单、原片和区域请求 | 主体子组、各项锐度、首轮美学分与组内排名 JSON，可另存补切清单 | 默认按 General 区域复核，待更多实拍盲测 |
 | [最终分组](finalize_groups.py) | 评分时的清单、各组评分报告，可选原区域请求 | 补切后的清单、连续组名、评分 JSON 和可选评分图。每个有图的最终组一个子目录 | [已实现](../docs/sharpness.md#最终组名) |
 | 推荐导出 | 经复核的推荐 | 独立的 `selection_list.txt` | 待开发 |
-| [评分预览](score_sharpness.py) | 评分时加 `--previews`，或用 `get_region_previews --scores` 复用已有结果 | 每帧一张含评分 EXIF 的全尺寸 PNG，可保存至目录或 ZIP。指定 `--max-side` 时输出轻量 JPEG | 已实现 |
+| [评分预览](score_sharpness.py) | 评分时加 `--previews`，或用 `get_region_previews --scores` 复用已有结果 | 全尺寸评分图默认 JPEG（质量 100，4:4:4），可用 `--format png` 无损保存。两种格式均含评分 EXIF。加 `--max-side` 改出无 EXIF 的缩略图 | 已实现 |
 | [标框抽查](get_region_previews.py) | 清单、照片根目录和区域请求 | 带 G、K 标记的 JPEG 预览及索引 | 按需调用 |
 | [原始像素抽查](get_burst_crops.py) | 清单、照片根目录和区域请求 | 每帧一张 RGBA PNG 和区域索引，打包为 ZIP | 按需调用 |
 

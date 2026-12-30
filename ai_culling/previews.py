@@ -1,4 +1,4 @@
-"""Independent, upright JPEG previews in the exact order of an edited list."""
+"""Upright thumbnails and full-resolution review copies in edited list order."""
 
 import io
 from collections.abc import Iterator
@@ -11,6 +11,8 @@ from .archives import write_image_zip
 from .manifest import Bursts
 
 DEFAULT_MAX_SIDE = 1536
+REVIEW_QUALITY = 100
+THUMBNAIL_QUALITY = 90
 
 
 @dataclass(frozen=True)
@@ -27,7 +29,7 @@ class Preview:
     def jpeg(self) -> bytes:
         """Original preview API. Never pass PNG bytes to a JPEG consumer."""
         if self.format != "JPEG":
-            raise ValueError("全尺寸评分图是 PNG，请使用 .data")
+            raise ValueError("该图片是 PNG，请使用 .data")
         return self.data
 
     @property
@@ -77,14 +79,23 @@ def load_preview(root: Path, name: str, max_side: int | None) -> tuple[Image.Ima
 
 def encode_preview(
     image: Image.Image, name: str, index: int, original_size: tuple[int, int], orientation: int,
-    *, score_exif: bytes | None = None,
+    *, score_exif: bytes | None = None, preview_format: str = "JPEG",
 ) -> Preview:
     data = io.BytesIO()
-    if score_exif is not None:
-        image.save(data, "PNG", compress_level=2, exif=score_exif, icc_profile=image.info.get("icc_profile"))
-        return Preview(index, name, original_size, orientation, image.size, data.getvalue(), "PNG")
-    image.save(data, "JPEG", quality=90, subsampling=0, icc_profile=image.info.get("icc_profile"))
-    return Preview(index, name, original_size, orientation, image.size, data.getvalue())
+    fmt = preview_format.upper()
+    profile = image.info.get("icc_profile")
+    if fmt == "PNG":
+        image.save(data, "PNG", compress_level=2, exif=score_exif or b"", icc_profile=profile)
+    elif fmt == "JPEG":
+        # JPEG APP1 needs the Exif identifier before the TIFF bytes used by PNG.
+        exif = b"Exif\0\0" + score_exif if score_exif is not None else b""
+        if len(exif) > 65533:
+            raise ValueError("评分 EXIF 超出 JPEG 容量，请用 --format png 保留完整评分")
+        quality = REVIEW_QUALITY if score_exif is not None else THUMBNAIL_QUALITY
+        image.save(data, "JPEG", quality=quality, subsampling=0, exif=exif, icc_profile=profile)
+    else:
+        raise ValueError("图片格式须为 JPEG 或 PNG")
+    return Preview(index, name, original_size, orientation, image.size, data.getvalue(), fmt)
 
 
 def get_burst_previews(

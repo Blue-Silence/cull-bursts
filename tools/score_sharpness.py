@@ -10,6 +10,7 @@ from ai_culling.region_previews import write_region_previews
 from ai_culling.regions import read_region_request
 from ai_culling.sharpness import score_burst
 from ai_culling.subjects import DEFAULT_SUBJECT_SIMILARITY, refined_bursts
+from tools import add_review_options
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,8 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--refined-list", type=Path, help="把本次主体补切另存为新 .txt 清单")
     parser.add_argument("-o", "--output", type=Path, help="另存为新 JSON，默认向标准输出写入 JSON")
     parser.add_argument("--previews", type=Path, nargs="?", const=True, metavar="ZIP_OR_DIR",
-                        help="另存全尺寸无损 PNG 评分图，含评分 EXIF，可指定 ZIP 或新目录")
-    parser.add_argument("--max-side", type=int, help="指定时改为输出不带 EXIF 的 JPEG 缩略图")
+                        help="另存全尺寸评分图，含评分 EXIF，可指定 ZIP 或新目录")
+    add_review_options(parser)
     args = parser.parse_args(argv)
     try:
         root = args.root.resolve(strict=True)
@@ -68,7 +69,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"按主体分为 {split_info['count']} 个子组，分别排名", file=sys.stderr)
         data = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)
         if previews is not None:
-            write_region_previews(previews, root, groups, **request, max_side=args.max_side, scores=result)
+            write_region_previews(previews, root, groups, **request, max_side=args.max_side,
+                                  scores=result, preview_format=args.preview_format)
             print(f"已生成评分图 {previews}", file=sys.stderr)
         if refined is not None:
             write_bursts(refined, refined_bursts(groups, result), batch_id=batch_id)

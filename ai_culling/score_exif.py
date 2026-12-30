@@ -1,4 +1,4 @@
-"""Small, self-contained EXIF record for each lossless review copy."""
+"""Self-contained TIFF metadata for each full-resolution JPEG or PNG review copy."""
 
 import io
 import json

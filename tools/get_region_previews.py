@@ -1,4 +1,4 @@
-"""Export annotation previews or lossless scored review copies."""
+"""Export annotation previews or full-resolution scored review copies."""
 
 import argparse
 import json
@@ -9,6 +9,7 @@ from ai_culling.aesthetics import attach_reviews, read_reviews
 from ai_culling.manifest import read_batch_id, read_bursts
 from ai_culling.region_previews import write_region_previews
 from ai_culling.regions import read_region_request
+from tools import add_review_options
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,7 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scores", type=Path, help="同一请求已保存的评分 JSON，直接标注分数和部位排名")
     parser.add_argument("--aesthetics", type=Path, help="补图时用首轮美学评分 JSON 更新匹配的照片")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")
-    parser.add_argument("--max-side", type=int, help="指定后输出 JPEG 缩略图。默认标框图 1536，评分图全尺寸 PNG")
+    add_review_options(parser)
     parser.add_argument("-o", "--output", type=Path, help="新 ZIP 文件，带评分时也可指定无扩展名的新目录")
     args = parser.parse_args(argv)
     if args.aesthetics and not args.scores:
@@ -48,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         default = root.parent / f"{root.name}_{suffix}" / f"burst_{burst_id:04d}.zip"
         output = args.output or default
         count = write_region_previews(output, root, groups, **request, max_side=args.max_side,
-                                      scores=scores)
+                                      scores=scores, preview_format=args.preview_format)
         kind = "评分图" if scores is not None else "标框预览"
         print(f"已生成 {output}，第 {burst_id} 组共 {count} 张{kind}")
         return 0

@@ -10,7 +10,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .archives import new_folder, write_image_folder, write_image_zip
 from .manifest import Bursts, group_name
-from .previews import DEFAULT_MAX_SIDE, Preview, encode_preview, load_preview
+from .previews import (DEFAULT_MAX_SIDE, REVIEW_QUALITY, THUMBNAIL_QUALITY,
+                       Preview, encode_preview, load_preview)
 from .rankings import with_rankings
 from .regions import Box, Size, group_regions, prepare_regions
 from .score_exif import score_exif
@@ -112,16 +113,16 @@ def _plain_labels(image: Image.Image, records: list[dict]) -> None:
 def get_region_previews(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
     max_side: int | None = None, scores: dict | None = None,
-    key_weights: dict | None = None,
+    key_weights: dict | None = None, preview_format: str = "JPEG",
 ) -> Iterator[tuple[Preview, list[dict]]]:
     if scores is not None:
         scores = with_rankings(scores, key_weights)
-    return _render_previews(root, groups, burst_id, regions, max_side, scores)
+    return _render_previews(root, groups, burst_id, regions, max_side, scores, preview_format)
 
 
 def _render_previews(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict],
-    max_side: int | None, scores: dict | None,
+    max_side: int | None, scores: dict | None, preview_format: str,
 ) -> Iterator[tuple[Preview, list[dict]]]:
     items = list(group_regions(groups, burst_id, regions))
     if scores is not None:
@@ -149,7 +150,8 @@ def _render_previews(
                 draw_scores(image, records, ranked[index], COLORS, len(items), burst_size)
                 if max_side is None:
                     exif = score_exif(scores, ranked[index], records, burst_size)
-            preview = encode_preview(image, name, index, size, orientation, score_exif=exif)
+            preview = encode_preview(image, name, index, size, orientation,
+                                     score_exif=exif, preview_format=preview_format)
             del image, details
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
             raise ValueError(f"第 {burst_id} 组第 {index} 张 {name}：{error}") from error
@@ -158,18 +160,21 @@ def _render_previews(
 
 def _preview_entries(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict],
-    max_side: int | None, scores: dict | None, key_weights: dict | None,
+    max_side: int | None, scores: dict | None, key_weights: dict | None, preview_format: str,
 ) -> tuple[dict, Iterator[tuple[str, bytes, dict]]]:
     if max_side is None and scores is None:
         max_side = DEFAULT_MAX_SIDE
     if scores is not None:
         scores = with_rankings(scores, key_weights)
-    items = _render_previews(root, groups, burst_id, regions, max_side, scores)
+    items = _render_previews(root, groups, burst_id, regions, max_side, scores, preview_format)
     header = {"burst_id": burst_id, "max_side": max_side, "colors": COLORS}
     if scores is not None and 1 <= burst_id <= len(groups):
         header.update(metric="tenengrad", rank_scope="requested_frames", burst_size=len(groups[burst_id - 1]),
                       key_weights=scores["key_weights"], key_maxima=scores["key_maxima"],
-                      full_resolution=max_side is None, format="PNG" if max_side is None else "JPEG")
+                      full_resolution=max_side is None, format=preview_format.upper())
+        if header["format"] == "JPEG":
+            header.update(jpeg_quality=REVIEW_QUALITY if max_side is None else THUMBNAIL_QUALITY,
+                          jpeg_subsampling="4:4:4")
         for key in ("batch_id", "subject_split", "subject_groups"):
             if key in scores:
                 header[key] = scores[key]
@@ -195,9 +200,11 @@ def _preview_entries(
 def write_final_previews(
     folder: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
     scores: dict, max_side: int | None = None, key_weights: dict | None = None,
+    preview_format: str = "JPEG",
 ) -> int:
     """Route each frame after ranking the whole request, inside a staged batch folder."""
-    header, entries = _preview_entries(root, groups, burst_id, regions, max_side, scores, key_weights)
+    header, entries = _preview_entries(root, groups, burst_id, regions, max_side, scores,
+                                       key_weights, preview_format)
     batch = scores["batch_id"]
     frames = []
     for filename, data, info in entries:
@@ -221,13 +228,14 @@ def write_final_previews(
 def write_region_previews(
     destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
     max_side: int | None = None, scores: dict | None = None,
-    key_weights: dict | None = None,
+    key_weights: dict | None = None, preview_format: str = "JPEG",
 ) -> int:
     if not destination.suffix and scores and any("group_name" in row for row in scores["frames"]):
         with new_folder(destination) as folder:
             return write_final_previews(folder, root, groups, burst_id, regions, scores=scores,
-                                        max_side=max_side, key_weights=key_weights)
-    header, entries = _preview_entries(root, groups, burst_id, regions, max_side, scores, key_weights)
+                                        max_side=max_side, key_weights=key_weights, preview_format=preview_format)
+    header, entries = _preview_entries(root, groups, burst_id, regions, max_side, scores,
+                                       key_weights, preview_format)
     if scores is not None and not destination.suffix:
         return write_image_folder(destination, header, entries)
     return write_image_zip(destination, header, entries)
@@ -236,9 +244,10 @@ def write_region_previews(
 def write_region_preview_zip(
     destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
     max_side: int | None = None, scores: dict | None = None,
-    key_weights: dict | None = None,
+    key_weights: dict | None = None, preview_format: str = "JPEG",
 ) -> int:
     if destination.suffix.lower() != ".zip":
         raise ValueError("单组输出文件须使用 .zip 扩展名")
     return write_region_previews(destination, root, groups, burst_id, regions,
-                                 max_side=max_side, scores=scores, key_weights=key_weights)
+                                 max_side=max_side, scores=scores, key_weights=key_weights,
+                                 preview_format=preview_format)

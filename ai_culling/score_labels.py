@@ -33,10 +33,17 @@ def ranked_frames(scores: dict, burst_id: int, items: list) -> dict[int, dict]:
             if total is not None and not isfinite(total["tenengrad"]):
                 raise ValueError(f"{source} 的 {field} 不是有效分数")
         details = {r["region_id"]: r.copy() for r in frame["region_scores"]}
-        if len(details) != len(requests) or len(details) != len(frame["region_scores"]):
+        empty = {r["region_id"]: r["region_type"] for r in frame.get("empty_regions", [])}
+        cuts = [r["region_id"] for r in requests if r.get("region_type") == "exclude"]
+        if set(cuts) != set(frame.get("exclusion_ids", [])):
+            raise ValueError(f"{source} 的排除区域与评分不符")
+        if (len(details) + len(empty) + len(cuts) != len(requests)
+                or len(details) != len(frame["region_scores"])):
             raise ValueError(f"{source} 的评分部位数量不符")
         for request in requests:
             name, kind = request["region_id"], request.get("region_type", "general")
+            if kind == "exclude" or empty.get(name) == kind:
+                continue
             if name not in details or details[name]["region_type"] != kind:
                 raise ValueError(f"{source} 区域 {name} 的评分与请求不符")
             if not isfinite(details[name]["tenengrad"]):

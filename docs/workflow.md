@@ -45,10 +45,10 @@ $out = '..\flight_score_photos'
 
 1. 逐张看独立缩略图，辨认主角和拍摄意图。补切和评分前，按[题材索引](../spec/README.md)主动读取通用原则、大类通则及适用的专篇。同批复用已读内容，题材变化时补读。没有专篇时使用已有层级和画面证据。用户指定的意图和偏好始终优先。
 2. 结合完整画面判断哪些变化值得独立保留，按需插入分界，重跑 `next`。再按[美学评分](aesthetics.md)记录画面优缺点。运动、背景和虚化即使不适合测锐度也会影响美学评价。
-3. 区分完整主体与适合测量的像素。沿主体寻找有拍摄价值、能反映失焦、跨帧稳定且分布合理的细节，按段决定部位与权重。不限于 Spec 所列特征。提交前检查 General 和所有 Key 有没有重新纳入应排除的部位。
+3. 区分完整主体与适合测量的像素。沿主体寻找有拍摄价值、能反映失焦、跨帧稳定且分布合理的细节，按段决定部位与权重。不限于 Spec 所列特征。同一轮按需在 `regions` 中加入 Direct 的 `region_type: "exclude"`。排除区对该帧所有 General 和 Key 生效，主体补切只取扣除后的 General。无需为运动部件单独推理。
 4. 对复杂分割、遮挡及旧标注用 `submit --hold` 审核。对照缩略图检查实际选区及主体补切原因，必要时修改草稿重交。续跑遇到已准备的旧版本，先核对它是否符合当前意图，再决定发布或修订。
 
-Spec 由 GPT 在审片时读取，命令行不解析 Markdown。已有请求、蒙版和评分不会因 Spec 更新而改变。当前有些排除要求需要重新画选区，详见[主体与锐度的范围](regions.md#主体与锐度的范围)。
+Spec 由 GPT 在审片时读取，命令行不解析 Markdown。已有请求、蒙版和评分不会因 Spec 更新而改变。排除区可与 Direct 或 SAM 混用，详见[主体与锐度的范围](regions.md#主体与锐度的范围)。
 
 例如初始第 1 组的 A、B、C 被 GPT 补切成 A 和 B、C。两份请求的 `burst_id` 分别为 1 和 2，B 在第二份请求的 `frame_id` 为 1。两份请求一起用 `--group 1` 提交。下一初始组仍用 `--group 2`，其首段 `burst_id` 为 3。即使 B、C 在本地又被主体相似度拆开，也不会改变第 3 份请求的编号。
 
@@ -56,7 +56,7 @@ Spec 由 GPT 在审片时读取，命令行不解析 Markdown。已有请求、�
 & $py -X utf8 -m tools.workflow submit $task --group 1
 ```
 
-默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选支线)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。每张照片单独写粗框或前背景点，可逐张调整 `crop_box`。同名部位复用 `region_id`，常规选片不填 `track_to`。模型只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名和 EXIF。
+默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，常规选片不填 `track_to`。模型只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名和 EXIF。
 
 ## 逐组导出和断点续跑
 

@@ -52,15 +52,17 @@ $task = '..\flight.culling'
 }
 ```
 
-- 先判断完整主体和实际可测锐度的部位。按 Spec 排除独立运动、刻意模糊及干扰像素，逐一核对 General 和所有 Key。当前显式 General 决定主体相似度，整体锐度还会并入 Key。不要把整张主体蒙版直接当成有效锐度范围，也不要用零权重代替排除。
+- 区分完整主体与实际测锐度的部位。按 Spec 在同一次标注中写 General、Key 和需要的排除区。主体补切比较扣除后的显式 General，整体锐度还会并入扣除后的 Key。美学始终看完整画面。
 - 从主体各处主动寻找值得比较的 Key，兼顾拍摄价值、细节敏感性、跨帧可比性和空间分布。不要为省事遗漏有价值的特征。相同部位跨帧复用 `region_id`，同帧 ID 唯一。按实际意图在每段评分前定一份覆盖所有 Key ID 的 `key_weights`。不可见的部位如实留缺，缺少正权重部位时加权分为空。没有合适的重点时只填 General，省略权重。
 - Direct 可用整数 `box`（左上含、右下不含）、`polygon`、多边形 `holes` 或 `union` 形状列表。结合 `docs/regions.md`，必要时查 `docs/burst-crops.md`。主体补切依赖 General，`missing_general` 表示该段跳过了这次检查。
-- 复杂轮廓可按需在该部位用 `"sam31":{"box":[左,上,右,下]}` 替换 Direct 形状。逐张独立抠图，每张重新指定提示，常规请求省略 `track_to`。多主体重叠时可用 `points` 前背景点和 `crop_box`。本地默认填补小孔并对较大蒙版轻微外扩。需要保留细小开孔时可在 `sam31` 内设置 `fill_hole_area: 0`，背景贴近且干扰锐度时可设置 `dilate_px: 0`。同组同部位保持一致。检查细长边缘、镂空、相邻主体与应排除的部分。若 SAM 仍选中干扰区域，改提示或用 Direct 替换相关区域，另加多边形无法从 SAM 蒙版扣除像素。只在本机环境和权重可用时使用。若用户指定必须用 SAM 而运行失败，保留草稿并说明原因。其他场景可改用 Direct 并说明。不要自动下载权重。
+- 对易命名且轮廓复杂的主体，优先尝试 `"sam31":{"text":"类别词","box":[左,上,右,下]}`。文字用简短明确的类别名，粗框覆盖目标，用于裁切和选择实例。仍可单独用粗框，或用 `points` 前背景点配 `crop_box` 区分相邻目标。逐张独立指定提示，常规请求省略 `track_to`。参见[实拍请求](../../../examples/sam31_exclude.example.json)，按当前照片和分段清单重新定位。
+- 独立运动、刻意模糊或干扰区域可在同帧追加 `"region_type":"exclude"` 的 Direct 矩形、多边形或并集。给它独立 ID，沿用本帧坐标，不配权重。它统一从所有 General 和 Key 扣除，无需为排除再调模型。远离主体可粗画，交叠处顺着可见边缘加点，分段绕开应保留的结构。不要用零权重或 SAM 负点替代明确排除。
+- SAM 默认填补小孔并对较大蒙版轻微外扩。需要保留细小开孔时可在 `sam31` 内设置 `fill_hole_area: 0`，背景贴近且干扰锐度时可设置 `dilate_px: 0`。同组同部位保持一致。只在本机环境和权重可用时使用。若用户指定必须用 SAM 而运行失败，保留草稿并说明原因。其他场景可改用 Direct 并说明。不要自动下载权重。
 
 ## 提交、抽查和交付
 
 - 普通组执行 `& $py -X utf8 -m tools.workflow submit $task --group 1`。把 `1` 替换为初始 `group`。默认即刻导出。核对 `exported` 和 `output` 下对应目录。用户可在余下组处理时查看照片。`--check` 只额外生成检查图，不暂停发布。
-- 首组、复杂轮廓或多主体场景，先执行 `submit $task --group 1 --hold`。当组有 `sam31` 提示时可用 `& ..\.venv-sam31\Scripts\python.exe -X utf8 -m tools.workflow submit $task --group 1 --checkpoint .\models\sam3.1_multiplex.pt --hold`。查看 `prepared` 下 `reports[].checks` 指向的缩略图。续跑可读 `prepared/check_XXXX/manifest.json`。独立分割和裁切命令用 `next` 的 `reviewed_list` 作为 `--list`。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
+- 首组、复杂轮廓或多主体场景，先执行 `submit $task --group 1 --hold`。当组有 `sam31` 提示时可用 `& ..\.venv-sam31\Scripts\python.exe -X utf8 -m tools.workflow submit $task --group 1 --checkpoint .\models\sam3.1_multiplex.pt --hold`。查看 `prepared` 下 `reports[].checks` 指向的缩略图。重点看交叠边界、漏选和误删，核对 `exclusion_ids`、`empty_regions` 和补切结果。若仅排除线有误，可复制待发布蒙版 ZIP，在副本 `regions.json` 修正 Direct 项，用 `--request` 重交各段，保留原快照。续跑可读 `prepared/check_XXXX/manifest.json`。独立分割和裁切命令用 `next` 的 `reviewed_list` 作为 `--list`。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
 - `pending` 时检查 `pending_group` 及待发布版本。抽查通过或排除导出故障后，用 `& $py -X utf8 -m tools.workflow publish $task --group 1` 发布，无需再分割和算分。若确需改选区或评分，修正工作稿后重交该组。成功发布前不跳到下一组。
 - 修正已发布组时，含任务完成后，先 `next $task --group N`，再用 `submit $task --group N --replace`，需要抽查仍加 `--hold`。补切后重跑 `next`，使用本次返回的分段编号和帧号。外部请求从 `accepted_requests` 查旧版，按需修改副本再传 `--request`。返工保留基础组号与原分界，生成 `-R1` 或 `-R2-01` 等新目录。保留历史，勿直接改快照或进度，勿重交其他组。
 - 仅当 `ready` 时运行 `& $py -X utf8 -m tools.workflow finalize $task` 校验和汇总。按最新 `final_groups.json` 中的完整 `group_name` 统计有效组和张数，避免把旧目录算进去。核对评分图和 EXIF。报告任务路径、评分目录、完成张数、有效组数和缺失项。未完成时说明下一组或待发布组及阻碍。更多边界见 `docs/workflow.md`。

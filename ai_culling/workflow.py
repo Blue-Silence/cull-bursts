@@ -97,7 +97,7 @@ def _summary(report: dict) -> dict:
         summary = {key: row[key] for key in ("frame_id", "source", "aesthetic_score",
                                              "weighted_key_score", "ranks")}
         summary.update({k: row[k] for k in ("group_name", "final_group_id", "final_group_size",
-                                             "version", "piece") if k in row})
+                                              "version", "piece", "exclusion_ids", "empty_regions") if k in row})
         summary["subject_group"] = row.get("subject_group", 1)
         for kind in ("general", "key"):
             summary[kind + "_tenengrad"] = (row[kind + "_sharpness"] or {}).get("tenengrad")

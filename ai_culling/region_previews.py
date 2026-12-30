@@ -139,12 +139,15 @@ def _render_previews(
             if scores is None:
                 _plain_labels(image, records)
             else:
+                if {r["region_id"] for r in records} != ranked[index]["region_scores"].keys():
+                    raise ValueError("扣除后的有效部位与评分不符")
                 for record in records:
                     name_id = record["region_id"]
                     x0, y0, x1, y1 = record["source_box"]
                     pixels = (details[name_id].histogram()[255] if name_id in details
                               else (x1 - x0) * (y1 - y0))
-                    if ranked[index]["region_scores"][name_id]["pixels"] != pixels:
+                    detail = ranked[index]["region_scores"][name_id]
+                    if detail["pixels"] != pixels or tuple(detail["source_box"]) != record["source_box"]:
                         raise ValueError(f"区域 {name_id} 的评分像素数与预览不符")
                 burst_size = len(groups[burst_id - 1])
                 draw_scores(image, records, ranked[index], COLORS, len(items), burst_size)
@@ -189,7 +192,8 @@ def _preview_entries(
                 for key in ("general_sharpness", "key_sharpness", "weighted_key_score", "ranks"):
                     info[key] = row[key]
                 for key in ("subject_group", "subject_match", "aesthetic_score", "aesthetic_reason",
-                            "final_group_id", "group_name", "final_group_size", "version", "piece"):
+                             "final_group_id", "group_name", "final_group_size", "version", "piece",
+                             "exclusion_ids", "empty_regions"):
                     if key in row:
                         info[key] = row[key]
             yield p.filename, p.data, info

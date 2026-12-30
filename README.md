@@ -73,7 +73,7 @@ $photos = '..\sample'
 
 [多边形示例](examples/polygon_request.example.json)用 `polygon` 圈出机身，用 `holes` 挖去尾桨开口，用 `union` 把起落架的多个形状合成一个部位。不同部位自动取并集。旧矩形请求可直接沿用。
 
-本地模块直接读取全分辨率 JPEG 或 PNG，逐帧提供原始像素和整体、重点锐度蒙版，正常计算无需生成或传输裁切图。当前没有从 SAM 蒙版统一扣除指定区域的操作。应排除的部分要在所有计分选区中避开，调整 General 还会影响主体补切。详见[主体与锐度的范围](docs/regions.md#主体与锐度的范围)。
+本地模块直接读取全分辨率 JPEG 或 PNG，逐帧提供原始像素和整体、重点锐度蒙版，正常计算无需生成或传输裁切图。在同帧加入 `region_type: "exclude"` 的矩形或多边形，可以从 Direct 和 SAM 的所有计分部位统一扣除运动区域。主体补切也使用排除后的 General，美学仍看完整画面。详见[主体与锐度的范围](docs/regions.md#主体与锐度的范围)。
 
 ## 第三个工具 · 本地锐度评分
 
@@ -125,10 +125,10 @@ $photos = '..\sample'
 
 逐组任务、断点续跑和最终评分图导出已通过实拍验证。下一步用更多连拍和盲测检验指标与人工判断的一致性。
 
-[可选的 SAM 3.1 本地分割支线](docs/regions.md#可选支线)已在实拍照片上验证逐张独立分割。GPT 可逐个部位选择是否辅助分割。[直升机示例](examples/sam31_request.example.json)中每张都给机身一个粗框，机身编号直接用多边形指定。先用以下命令检查每张的提示和裁切范围，无需安装模型。
+[可选的 SAM 3.1 本地分割](docs/regions.md#可选分割)已接入逐组流程。[直升机示例](examples/sam31_exclude.example.json)在同一次标注中给出类别词 `helicopter`、整机粗框、主尾桨排除多边形和四处可比细节。GPT 逐张独立判断，也可以[只给粗框](examples/sam31_request.example.json)、指定前背景点或全程使用 Direct。以下命令可在不安装模型时检查提示和裁切范围。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.segment_regions ..\sample --request .\examples\sam31_request.example.json --plan
+.\.venv\Scripts\python.exe -m tools.segment_regions ..\sample --request .\examples\sam31_exclude.example.json --plan
 ```
 
 分割在独立环境运行一次。生成的本地蒙版 ZIP 可作为评分、预览和裁切工具的 `--request` 输入。只使用 Direct 时沿用原有命令和环境。

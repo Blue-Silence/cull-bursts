@@ -58,6 +58,8 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         "key_outside_general_pixels": frame["key_outside_general_pixels"],
         "region_scores": regions,
     }
+    if "exclusion_ids" in frame:
+        payload.update(exclusion_ids=frame["exclusion_ids"], empty_regions=frame["empty_regions"])
     if "group_name" in frame:
         payload.update(batch_id=scores["batch_id"], group_name=frame["group_name"],
                        final_group_id=frame["final_group_id"], final_group_size=frame["final_group_size"],

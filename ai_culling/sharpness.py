@@ -103,7 +103,7 @@ def _score_frame(frame: RegionFrame) -> dict:
     scores = _measure(gray, [*unions.values(), *regions])
     totals = dict(zip(unions, scores[:len(unions)], strict=True))
     details = scores[len(unions):]
-    return {
+    row = {
         "frame_id": frame.index,
         "source": frame.source,
         "general_sharpness": totals.get("general"),
@@ -120,6 +120,9 @@ def _score_frame(frame: RegionFrame) -> dict:
             for record, score in zip(masks.regions, details, strict=True)
         ],
     }
+    if masks.exclusion_ids:
+        row.update(exclusion_ids=masks.exclusion_ids, empty_regions=masks.empty_regions)
+    return row
 
 
 def score_burst(

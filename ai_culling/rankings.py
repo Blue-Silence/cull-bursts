@@ -51,6 +51,10 @@ def with_rankings(scores: dict, key_weights: dict | None = None) -> dict:
         for frame in frames
     ]
     names = {name for row in features for name in row}
+    # Even if an exclusion removes a feature from every frame its original
+    # weight still applies. An unavailable positive-weight feature has no score.
+    names.update(r["region_id"] for frame in frames for r in frame.get("empty_regions", [])
+                 if r["region_type"] == "key")
     if key_weights is None:
         key_weights = scores.get("key_weights") or None
     weights = normalized_weights(key_weights, names)

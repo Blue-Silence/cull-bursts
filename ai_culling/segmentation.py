@@ -15,7 +15,7 @@ from .archives import new_zip
 from .manifest import Bursts
 from .photos import open_photo
 from .regions import (
-    GEOMETRY_KEYS, Box, Size, group_regions, prepare_regions, preview_space, resolve_regions,
+    GEOMETRY_KEYS, Box, Size, group_regions, raster_regions, preview_space, resolve_regions,
 )
 
 MAX_SIDE = 2016
@@ -50,13 +50,15 @@ def _prompt(region: dict, size: Size) -> tuple[Box, dict]:
     spec = region["sam31"]
     if region.keys() & (GEOMETRY_KEYS - {"preview_size"}):
         raise ValueError("同一部位不能同时指定 Direct 形状和 sam31")
-    if spec.keys() - {"box", "points", "crop_box", "padding", "track_to", "fill_hole_area", "dilate_px"}:
+    if spec.keys() - {"box", "text", "points", "crop_box", "padding", "track_to", "fill_hole_area", "dilate_px"}:
         raise ValueError("sam31 包含未知字段")
     for key, limit in (("fill_hole_area", MAX_SIDE ** 2), ("dilate_px", 16)):
         if key in spec and (type(spec[key]) is not int or not 0 <= spec[key] <= limit):
             raise ValueError(f"{key} 应为 0 到 {limit} 之间的整数")
     if ("box" in spec) == ("points" in spec):
         raise ValueError("sam31 应指定 box 或 points 其中一项")
+    if "text" in spec and ("box" not in spec or not isinstance(spec["text"], str) or not spec["text"].strip()):
+        raise ValueError("sam31.text 应为非空类别文字，且须配合 box 定位主体")
     preview = preview_space(region, size) or size
 
     def rectangle(key: str) -> Box:
@@ -81,8 +83,11 @@ def _prompt(region: dict, size: Size) -> tuple[Box, dict]:
     if "box" in spec:
         if not (x <= l and y <= t and r <= right and b <= bottom):
             raise ValueError("crop_box 必须涵盖提示框")
-        return crop, {"boxes_xywh": [[(l - x) / w, (t - y) / h, (r - l) / w, (b - t) / h]],
-                      "box_labels": [1]}
+        prompt = {"boxes_xywh": [[(l - x) / w, (t - y) / h, (r - l) / w, (b - t) / h]],
+                  "box_labels": [1]}
+        if "text" in spec:
+            prompt["text_str"] = spec["text"].strip()
+        return crop, prompt
 
     if not isinstance(spec["points"], list):
         raise ValueError("points 应为采样点列表")
@@ -113,13 +118,16 @@ def plan_regions(
     used = set()
     grouped = group_regions(groups, burst_id, regions, allow_sam31=True, key_weights=key_weights)
     for index, name, items in grouped:
+        if (all(item.get("region_type") == "exclude" for item in items)
+                and not any(frame == index for frame, _ in used)):
+            raise ValueError(f"第 {index} 张只有 exclude，需要至少一个整体或重点区域")
         size = _oriented_size(root, name)
         for item in items:
             rid = item["region_id"]
             if (index, rid) in used:
                 raise ValueError(f"第 {index} 张的 region_id 与跟踪范围重复：{rid}")
             if "sam31" not in item:
-                prepare_regions([item], size)
+                raster_regions([item], size)
                 direct.append({**item, "source": name})
                 continue
             spec = item["sam31"]

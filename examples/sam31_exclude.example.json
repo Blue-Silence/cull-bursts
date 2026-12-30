@@ -1,0 +1,12 @@
+{
+  "burst_id": 48,
+  "key_weights": {"cockpit": 3, "windows": 2, "registration": 3, "tail_emblem": 2},
+  "regions": [
+    {"source": "DSC_5870.JPG", "frame_id": 1, "preview_size": [960, 640], "region_id": "airframe", "region_type": "general", "sam31": {"text": "helicopter", "box": [80, 120, 956, 534]}},
+    {"source": "DSC_5870.JPG", "frame_id": 1, "preview_size": [960, 640], "region_id": "rotors", "region_type": "exclude", "union": [{"polygon": [[42, 94], [950, 94], [950, 256], [572, 278], [488, 278], [408, 274], [356, 284], [226, 294], [42, 320]]}, {"polygon": [[826, 314], [956, 314], [952, 392], [908, 392], [886, 380], [864, 388], [828, 366]]}, {"polygon": [[884, 424], [932, 412], [934, 486], [888, 486]]}]},
+    {"source": "DSC_5870.JPG", "frame_id": 1, "preview_size": [960, 640], "region_id": "cockpit", "region_type": "key", "box": [328, 304, 396, 326]},
+    {"source": "DSC_5870.JPG", "frame_id": 1, "preview_size": [960, 640], "region_id": "windows", "region_type": "key", "box": [462, 328, 516, 348]},
+    {"source": "DSC_5870.JPG", "frame_id": 1, "preview_size": [960, 640], "region_id": "registration", "region_type": "key", "box": [764, 436, 820, 450]},
+    {"source": "DSC_5870.JPG", "frame_id": 1, "preview_size": [960, 640], "region_id": "tail_emblem", "region_type": "key", "box": [858, 414, 874, 432]}
+  ]
+}

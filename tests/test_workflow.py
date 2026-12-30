@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw, JpegImagePlugin
+from PIL import ExifTags, Image, ImageDraw, JpegImagePlugin
 
 from ai_culling.manifest import read_batch_id, read_bursts, write_bursts
 from ai_culling.workflow import Workflow
@@ -196,6 +196,35 @@ class WorkflowTests(unittest.TestCase):
         scores = read(self.output / "scores_0001.json")
         self.assertNotIn("subject_split", scores)
         self.assertEqual(scores["frames"][0]["aesthetic_score"], 34)
+
+    def test_excluded_key_remains_missing_through_publish(self):
+        self.start([self.names[:2]])
+        plan = self.cli("next")
+        self.annotate(plan)
+        path = plan["parts"][0]["request"]
+        request = read(path)
+        request["regions"] += [dict(r, region_id="rotor", region_type="exclude")
+                               for r in request["regions"] if r["region_type"] == "key"]
+        save(path, request)
+        held = self.cli("submit", "--group", 1, "--hold")
+        expected = [{"region_id": "number", "region_type": "key"}]
+        for row in held["reports"][0]["frames"]:
+            self.assertEqual(row["exclusion_ids"], ["rotor"])
+            self.assertEqual(row["empty_regions"], expected)
+            self.assertIsNone(row["key_tenengrad"])
+            self.assertIsNone(row["weighted_key_score"])
+            self.assertIsNone(row["ranks"]["weighted_key_score"])
+        self.cli("publish", "--group", 1)
+        self.assertEqual(self.cli("finalize")["state"], "complete")
+        photos = list(self.output.glob("*/*.jpg"))
+        self.assertEqual(len(photos), 2)
+        for photo in photos:
+            with Image.open(photo) as image:
+                raw = image.getexif().get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.UserComment]
+                meta = json.loads(raw[8:])
+                self.assertEqual(meta["empty_regions"], expected)
+                self.assertIsNone(meta["weighted_key_score"])
+                self.assertEqual([r["region_id"] for r in meta["region_scores"]], ["body"])
 
     def test_hold_check_then_publish_from_frozen_snapshot(self):
         self.start([self.names[:1], self.names[1:]])

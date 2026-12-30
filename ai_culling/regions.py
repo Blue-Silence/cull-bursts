@@ -19,6 +19,14 @@ Box = tuple[int, int, int, int]
 Size = tuple[int, int]
 SHAPE_KEYS = {"center", "size", "box", "polygon", "holes"}
 GEOMETRY_KEYS = SHAPE_KEYS | {"preview_size", "union"}
+REGION_TYPES = ("general", "key", "exclude")
+
+
+def _validate_type(region: dict, label: str) -> None:
+    if region.get("region_type", "general") not in REGION_TYPES:
+        raise ValueError(f"{label} 的 region_type 必须是 general、key 或 exclude")
+    if region.get("region_type") == "exclude" and ("sam31" in region or "mask" in region):
+        raise ValueError(f"{label} 的 exclude 只接受 Direct 几何")
 
 
 @dataclass(frozen=True)
@@ -32,6 +40,8 @@ class RegionMasks:
     key_outside_general_pixels: int | None
     # Masks are local to each source_box. Plain rectangles need no extra array.
     detail_masks: dict[str, Image.Image] = field(default_factory=dict, repr=False)
+    exclusion_ids: list[str] = field(default_factory=list)
+    empty_regions: list[dict] = field(default_factory=list)
 
     @property
     def has_general(self) -> bool:
@@ -153,6 +163,7 @@ def group_regions(
     for pos, region in enumerate(regions, 1):
         if not isinstance(region, dict):
             raise ValueError(f"第 {pos} 个区域格式不正确或包含未知字段")
+        _validate_type(region, f"第 {pos} 个区域")
         if "sam31" in region and not allow_sam31:
             raise ValueError("请先用 tools.segment_regions 分割，再传入生成的蒙版 ZIP")
         extra = region.keys() - allowed
@@ -164,8 +175,6 @@ def group_regions(
         name = group[index - 1]
         if "source" in region and region["source"] != name:
             raise ValueError(f"第 {burst_id} 组第 {index} 张当前为 {name}，与请求的 source 不符")
-        if region.get("region_type", "general") not in ("general", "key"):
-            raise ValueError(f"第 {pos} 个区域的 region_type 必须是 general 或 key")
         region_id = region.get("region_id")
         if not isinstance(region_id, str) or not region_id.strip():
             raise ValueError(f"第 {pos} 个区域须提供非空字符串 region_id")
@@ -281,7 +290,7 @@ def _geometry(region: dict, size: Size) -> tuple[Box, bool, Image.Image | None]:
     return box, any(clipped for _, clipped, _ in draws), mask
 
 
-def prepare_regions(
+def raster_regions(
     regions: list[dict], size: Size
 ) -> tuple[list[dict], dict[str, Image.Image]]:
     """Keep box-local masks separate from the JSON-serializable metadata."""
@@ -298,8 +307,7 @@ def prepare_regions(
         if not isinstance(region_id, str) or not region_id.strip() or region_id in seen:
             raise ValueError("同一帧的 region_id 必须是非空且唯一的字符串")
         seen.add(region_id)
-        if region.get("region_type", "general") not in ("general", "key"):
-            raise ValueError(f"区域 {region_id} 的 region_type 必须是 general 或 key")
+        _validate_type(region, f"区域 {region_id}")
         try:
             box, clipped, mask = _geometry(region, size)
         except ValueError as error:
@@ -316,6 +324,46 @@ def prepare_regions(
         })
 
     return records, detail_masks
+
+
+def prepare_regions(
+    regions: list[dict], size: Size
+) -> tuple[list[dict], dict[str, Image.Image]]:
+    """Subtract the same Direct exclusions from every native region before any pooling."""
+    records, details = raster_regions(regions, size)
+    cuts = [r for r in records if r["region_type"] == "exclude"]
+    if not cuts:
+        return records, details
+
+    # (G | K) - E == (G - E) | (K - E). Work inside each positive region
+    # so a large exclusion never expands the photo window or changes the source.
+    kept, masks = [], {}
+    for record in records:
+        if record["region_type"] == "exclude":
+            continue
+        name = record["region_id"]
+        x, y, right, bottom = record["source_box"]
+        mask = details.get(name)
+        for cut in cuts:
+            l, t, r, b = cut["source_box"]
+            if l >= right or t >= bottom or r <= x or b <= y:
+                continue
+            if mask is None:
+                mask = Image.new("L", (right - x, bottom - y), 255)
+            mask.paste(0, _local(cut["source_box"], x, y), details.get(cut["region_id"]))
+        if mask is not None:
+            bounds = mask.getbbox()
+            if bounds is None:
+                continue
+            if bounds != (0, 0, *mask.size):
+                l, t, r, b = bounds
+                record["source_box"] = (x + l, y + t, x + r, y + b)
+                mask = mask.crop(bounds)
+            masks[name] = mask
+        kept.append(record)
+    if not kept:
+        raise ValueError("扣除 exclude 后没有有效选区，请检查排除范围")
+    return kept, masks
 
 
 def resolve_regions(regions: list[dict], size: Size) -> list[dict]:
@@ -351,7 +399,11 @@ def build_region_masks(
         before = general.histogram()[255]
         general.paste(255, (0, 0, *general.size), key)
         outside = general.histogram()[255] - before
-    return RegionMasks((x0, y0, x1, y1), records, general, key, outside, details)
+    active = {r["region_id"] for r in records}
+    exclusions = [r["region_id"] for r in regions if r.get("region_type") == "exclude"]
+    empty = [{"region_id": r["region_id"], "region_type": r.get("region_type", "general")}
+             for r in regions if r["region_id"] not in active and r.get("region_type") != "exclude"]
+    return RegionMasks((x0, y0, x1, y1), records, general, key, outside, details, exclusions, empty)
 
 
 def _read_frame(

@@ -212,6 +212,8 @@ class SegmentationTests(unittest.TestCase):
 
     def test_invalid_requests_rejected_before_loading_weights(self):
         for spec in ({}, {"points": []}, {"points": [[1, 2, 0]]},
+                     {"box": [0, 0, 1, 1], "text": "  "}, {"text": "bird"},
+                     {"box": [0, 0, 1, 1], "text": 42}, {"points": [[1, 1, 1]], "text": "bird"},
                      {"points": [[30, 5, 1]]}, {"points": [[1, 1, 1]], "crop_box": [4, 4, 8, 8]},
                      {"box": [0, 0, 5, 5], "points": [[1, 1, 1]]},
                      {"box": [1, 1, 6, 6], "crop_box": [3, 3, 6, 6]},
@@ -316,6 +318,28 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(np.array_equal(results[0], self.right))
         self.assertTrue(np.array_equal(results[1], self.left))
         self.model.reset_state.assert_called_once_with(self.model.init_state.return_value)
+
+    def test_text_detector_uses_box_only_to_choose_one_candidate(self):
+        [result] = self.predict(self.folder, dict(self.prompt, text_str="helicopter"), 1)
+        self.assertTrue(np.array_equal(result, self.right))
+        self.model.add_prompt.assert_called_once_with(
+            inference_state=self.model.init_state.return_value, frame_idx=0, text_str="helicopter")
+        self.model.propagate_in_video.assert_not_called()
+
+    def test_text_no_overlap_uses_only_one_fresh_corner_retry(self):
+        self.model.init_state.side_effect = [{}, {}]
+        self.model.add_prompt.side_effect = [
+            (0, {"out_obj_ids": [9], "out_binary_masks": [self.left]}),
+            (0, {"out_obj_ids": [1], "out_binary_masks": [self.right]}),
+        ]
+        [result] = self.predict(self.folder, dict(self.prompt, text_str="helicopter"), 1)
+        self.assertTrue(np.array_equal(result, self.right))
+        self.assertEqual(self.model.add_prompt.call_count, 2)
+        retry = self.model.add_prompt.call_args.kwargs
+        self.assertNotIn("text_str", retry)
+        self.assertNotIn("boxes_xywh", retry)
+        np.testing.assert_array_equal(retry["point_labels"], [2, 3])
+        self.assertEqual(self.model.reset_state.call_count, 2)
 
     def test_single_point_prompt_does_not_propagate(self):
         self.model.init_state.return_value = {}

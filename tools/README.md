@@ -23,7 +23,7 @@
 - 浏览、分析和导出应调用 [`read_bursts`](../ai_culling/manifest.py)，返回按清单顺序排列的分组，每组为相对路径字符串列表。用照片根目录解析路径，不能用清单所在目录代替。
 - [`get_burst_previews`](../ai_culling/previews.py) 按需逐张返回预览字节和元数据，可供后续接口直接使用。命令行打包调用同一实现。详见[预览说明](../docs/burst-previews.md)。
 - [`get_burst_crops`](../ai_culling/crops.py) 从转正后的原片提取矩形和多边形的并集。调用者可直接读取 PNG 字节和各区域坐标。详见[裁切说明](../docs/burst-crops.md)。
-- [辅助分割](../docs/regions.md#可选支线)可用 `--plan` 离线检查坐标和帧号。仅实际推理时需要独立的 SAM 环境。
+- [辅助分割](../docs/regions.md#可选分割)可用 `--plan` 离线检查坐标和帧号。仅实际推理时需要独立的 SAM 环境。
 - 正常分析直接调用 [`get_region_frames`](../ai_culling/regions.py)，按需用 [`get_region_previews`](../ai_culling/region_previews.py) 检查标框。详见[整体和重点区域](../docs/regions.md)。
 - [本地评分](../ai_culling/sharpness.py)提供 `score_burst`，只返回结构化结果。详见[计算和验证](../docs/sharpness.md)。
 - 用 `python -m unittest discover -v` 运行[分组](../tests/test_bursts.py)、[预览](../tests/test_previews.py)、[裁切](../tests/test_crops.py)、[区域](../tests/test_regions.py)和[锐度](../tests/test_sharpness.py)测试。

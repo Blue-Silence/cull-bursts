@@ -139,8 +139,11 @@ class Sam31:
         model.postprocess_batch_size = 1
 
     def __call__(self, directory: Path, prompt: dict, count: int) -> list[Image.Image]:
+        # For text detection the box selects an instance by IoU, never a second
+        # detector prompt. Keep it available for the geometric fallback below.
+        encoded = {"text_str": prompt["text_str"]} if "text_str" in prompt else prompt
         try:
-            return self._predict(directory, prompt, prompt, count)
+            return self._predict(directory, prompt, encoded, count)
         except _NoMatch:
             if count != 1 or "boxes_xywh" not in prompt:
                 raise

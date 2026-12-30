@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PIL import ExifTags, TiffImagePlugin, TiffTags
 
+from .rankings import rank_text
+
 
 def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) -> bytes:
     """Create new metadata, without inheriting camera orientation, GPS or private notes."""
@@ -14,13 +16,21 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
     def value(score: dict | None) -> str:
         return f"{score['tenengrad']:.2f}" if score is not None else "--"
 
-    summary = [f"Tenengrad | General {value(general)} | Key {value(key)}"]
+    ranks = frame["ranks"]
+    weighted = frame["weighted_key_score"]
+    number = f"{weighted:.2f}" if weighted is not None else "--"
+    summary = [
+        "Tenengrad",
+        f"General {value(general)} {rank_text(ranks['general_sharpness'])}",
+        f"Key {value(key)} {rank_text(ranks['key_sharpness'])}",
+        f"Weighted Key {number} {rank_text(ranks['weighted_key_score'])}",
+    ]
     regions = []
     for record in records:
         name, label = record["region_id"], record["label"]
         row = frame["region_scores"][name]
         regions.append({"label": label, **row})
-        rank = f" #{row['rank']}/{row['count']}" if row["count"] > 1 else ""
+        rank = f" {rank_text(row)}" if row["count"] > 1 else ""
         summary.append(f"{label} {' '.join(name.split())} {value(row)}{rank}")
     text = " | ".join(summary)
     payload = {
@@ -34,6 +44,10 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         "source": Path(frame["source"]).name,
         "general_sharpness": general,
         "key_sharpness": key,
+        "weighted_key_score": weighted,
+        "ranks": ranks,
+        "key_weights": scores["key_weights"],
+        "key_maxima": scores["key_maxima"],
         "key_outside_general_pixels": frame["key_outside_general_pixels"],
         "region_scores": regions,
     }

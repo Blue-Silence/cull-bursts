@@ -25,8 +25,18 @@ groups = read_bursts(root / "burst_list.txt")
 request = read_region_request(Path("../sample_region_previews/region_request_0001.json"))
 result = score_burst(root, groups, **request)
 for frame in result["frames"]:
-    print(frame["source"], frame["general_sharpness"], frame["key_sharpness"])
+    print(frame["source"], frame["weighted_key_score"], frame["ranks"])
 ```
+
+## 加权特征分与排名
+
+评分图左上角的三行分别排序。前两行取整体和重点并集的原始 Tenengrad，第三行衡量各重点部位相对本组最佳表现的加权结果。三项都只在本次请求的帧内比较，不改变清单顺序。
+
+- GPT 在评分前按拍摄意图确定整组权重。例如在请求顶层写入 `"key_weights": {"cockpit": 50, "number": 30, "emblem": 20}`，分别给驾驶舱、编号和徽标 50%、30%、20%。示例权重只针对这组直升机照片。
+- 权重须覆盖所有重点部位的 `region_id`，每项为有限非负数，至少一项为正。程序按总和归一化。省略时各重点部位等权。权重为零的部位照常测量，计算加权分时跳过。
+- 每个部位的相对分为 `100 × 本帧该部位 Tenengrad / 本次该部位最高 Tenengrad`。以归一化权重求加权平均，范围为 0 到 100。各部位的最佳帧可以不同，因此第一名未必达到 100。更换参评帧或权重后应重新比较，分数不能跨组使用。
+- 本帧缺少任一正权重部位时，加权分留空，其他部位权重不变。没有重点部位，或任一正权重部位的组内最高值为零时，也无法计算加权分。前两项仍按各自有效帧排名。
+- 各项按未舍入的分数降序排列，相同值并列，如 1、1、3。图上保留两位小数。`已评 2/20 张` 表示整组 20 张中本次评了两张，`#1/2` 表示这一项在两张有效照片中排第一。缺值及其名次显示 `--`。
 
 ## 保存评分预览
 
@@ -39,11 +49,11 @@ $req = '..\sample_region_previews\region_request_5513_5514.json'
 
 - 传入无扩展名的新目录，可直接逐张对比。也可指定 `.zip` 文件。只加 `--previews` 而不传路径时，有 `-o report.json` 则生成同目录的 `report.previews.zip`，否则生成照片根目录旁的 `<目录名>_score_previews/burst_XXXX.zip`。不会覆盖已有文件或目录。
 - 这批 8256 × 5504 的直升机实拍 PNG 每张约 69 MiB。需要轻量副本时再加 `--max-side 1536`，此时改用不含 EXIF 的 JPEG。未附评分的普通缩略图和标框抽查仍默认长边 1536。
-- 左上角标出文件名、已评分张数与整组张数、整体和重点的 Tenengrad 分数。没有对应区域时用 `--`。标签用短线连接实际轮廓，青色 G 表示整体区域，橙色 K 表示重点区域。一个 `union` 共用一个标签。
-- 部位排名只比较本次请求中类型和 `region_id` 相同的帧。按未舍入的 Tenengrad 降序排列，显示两位小数。相同分数并列，例如 1、1、3。只有一张时不显示名次。若 20 张中只评了两张，`#1/2` 表示在这两张中领先。部位排名仅供复核，选片建议仍需结合其他证据。
-- `manifest.json` 保留每帧的整体与重点评分、选区轮廓和每个部位的 `score`，其中 `tenengrad`、`rank` 和 `count` 分别是原值、名次和可比帧数。标注图只在本地保存，评分 JSON 格式不变。
+- 左上角标出文件名、已评张数与整组张数，以及整体锐度、重点锐度、加权特征分各自的数值和名次。标签用短线连接实际轮廓，青色 G 表示整体区域，橙色 K 表示重点区域。一个 `union` 共用一个标签。
+- 部位排名只比较本次请求中类型和 `region_id` 相同的帧。仅有一张可比时，部位标签省略名次，左上角的有效汇总项仍标 `#1/1`。部位排名仅供复核，选片建议仍需结合其他证据。
+- `manifest.json` 和评分报告都记录归一化权重 `key_weights`、参与加权部位的最高值 `key_maxima`、每帧的三项汇总分与 `ranks`。清单还保留选区轮廓和每个部位的 `score`，其中 `tenengrad`、`rank` 和 `count` 分别是原值、名次和可比帧数。标注图只在本地保存。
 
-如果已有同一份请求的评分 JSON，可以直接补图。工具会核对组号、帧顺序、文件名、部位、类型、外接矩形和有效像素数。改过原片或蒙版后请重新评分，即使文件名、外接矩形和像素数仍然相同。
+已有评分 JSON 可以直接补图。旧报告也能补算名次和加权分。优先使用请求指定的权重，其次沿用报告权重，两者都缺省时使用等权。补图不会改写原报告。工具会核对组号、帧顺序、文件名、部位、类型、外接矩形和有效像素数。改过原片或蒙版后请重新评分，即使文件名、外接矩形和像素数仍然相同。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $req --scores ..\sample_scores\sharpness_5513_5514.json -o ..\sample_score_photos\pair_review
@@ -55,9 +65,9 @@ $req = '..\sample_region_previews\region_request_5513_5514.json'
 
 | 字段 | 保存内容 |
 | --- | --- |
-| `ImageDescription` | ASCII 格式的 Tenengrad 摘要，含整体、重点、各部位和排名 |
+| `ImageDescription` | ASCII 格式的 Tenengrad 摘要，含整体、重点、加权特征分、各部位和对应排名 |
 | `XPComment` | UTF-16LE 版本的摘要，保留中文部位名 |
-| `ExifIFD.UserComment` | 8 字节编码标记后为 JSON，含组号、帧号、原文件名、已评与整组张数、完整三项分数、像素数、各部位原片坐标和名次 |
+| `ExifIFD.UserComment` | 8 字节编码标记后为 JSON，含组号、帧号、原文件名、已评与整组张数、原始指标、三项汇总分与名次、归一化权重、各部位最高值、像素数、各部位原片坐标和名次 |
 
 各看图软件展示 EXIF 的范围可能不同。也可用 Pillow 直接读取。
 
@@ -78,10 +88,12 @@ with Image.open("../sample_score_photos/pair/0015_DSC_5513.png") as image:
 | --- | --- |
 | `general_sharpness` | 整体框和重点框的并集。未提供整体框时为 `null` |
 | `key_sharpness` | 全部重点框的并集。未提供重点框时为 `null` |
+| `weighted_key_score` | 各重点部位的加权相对分，无法比较时为 `null` |
+| `ranks` | 分别以 `general_sharpness`、`key_sharpness`、`weighted_key_score` 为键。每项为 `{"rank": 1, "count": 2}` 形式的名次与有效帧数，缺值为 `null` |
 | `region_scores` | 每个部位按实际蒙版单独统计，含 `region_id`、类型、原片上的半开外接矩形 `source_box` 和截短标志 `clipped` |
 | `key_outside_general_pixels` | 重点框超出整体框的像素数。若大于零，建议查看标框预览。没有整体框时为 `null` |
 
-每个有效评分包含参与统计的像素数 `pixels` 和下列三个独立值。并集内重叠部分只算一次，分部位统计则各自保留。一个部位用 `union` 合并多个形状时，直接在合并后的像素上计算，避免平均各子形状的分数。重点 Tenengrad 对重点区域并集内的每个像素等权，重叠部分只计一次。当前没有按部位重要性加权。按同一部位、同一指标在相近内容和导出设置下比较，三项均为越高越锐。不能把分差当成可见细节增加的百分比。
+整体、重点和各部位的原始评分包含参与统计的像素数 `pixels` 和下列三个独立值。并集内重叠部分只算一次，分部位统计则各自保留。一个部位用 `union` 合并多个形状时，直接在合并后的像素上计算，避免平均各子形状的分数。重点 Tenengrad 对重点区域并集内的每个像素等权，重叠部分只计一次。部位权重只用于加权特征分。按同一部位、同一指标在相近内容和导出设置下比较，三项均为越高越锐。不能把分差当成可见细节增加的百分比。
 
 | 指标 | `masked_sharpness_v1` 的定义 |
 | --- | --- |

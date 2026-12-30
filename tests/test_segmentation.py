@@ -90,12 +90,14 @@ class SegmentationTests(unittest.TestCase):
                 yield mask
 
         with patch("ai_culling.segmentation.MAX_SIDE", 30):
-            self.assertEqual(write_masks(self.out, self.root, 1, *self.plan(), predict), 2)
+            self.assertEqual(write_masks(self.out, self.root, 1, *self.plan(), predict,
+                                         key_weights={"eye": 5}), 2)
         self.assertFalse(folders[0].exists())
         with ZipFile(self.out) as archive:
             self.assertEqual(set(archive.namelist()),
                              {"regions.json", "masks/0001_0001.png", "masks/0001_0002.png"})
         request = read_region_request(self.out)
+        self.assertEqual(request["key_weights"], {"eye": 5})
         frames = list(get_region_frames(self.root, self.groups, **request))
         self.assertEqual([f.source for f in frames], self.groups[0])
         self.assertEqual(frames[0].masks.bounds, (10, 20, 50, 60))
@@ -115,6 +117,7 @@ class SegmentationTests(unittest.TestCase):
         json.dumps(crop.metadata())
         json.dumps(records)
         scores = score_burst(self.root, self.groups, **request)
+        self.assertEqual(scores["key_weights"], {"eye": 1})
         self.assertNotIn("masks/", json.dumps(scores))
         self.assertEqual(scores["frames"][0]["general_sharpness"]["pixels"], 1600)
         self.assertIsNone(scores["frames"][1]["key_sharpness"])

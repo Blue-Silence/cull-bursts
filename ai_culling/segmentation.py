@@ -97,13 +97,14 @@ def _prompt(region: dict, size: Size) -> tuple[Box, dict]:
 
 
 def plan_regions(
-    root: Path, groups: Bursts, burst_id: int, regions: list[dict]
+    root: Path, groups: Bursts, burst_id: int, regions: list[dict], *, key_weights: dict | None = None,
 ) -> tuple[list[Job], list[dict]]:
     """Validate the whole burst, including propagated IDs, before loading the model."""
     root = root.resolve(strict=True)
     jobs, direct = [], []
     used = set()
-    for index, name, items in group_regions(groups, burst_id, regions, allow_sam31=True):
+    grouped = group_regions(groups, burst_id, regions, allow_sam31=True, key_weights=key_weights)
+    for index, name, items in grouped:
         size = _oriented_size(root, name)
         for item in items:
             rid = item["region_id"]
@@ -152,6 +153,7 @@ def _prepare_images(root: Path, job: Job, directory: Path) -> Size:
 def write_masks(
     destination: Path, root: Path, burst_id: int, jobs: list[Job], direct: list[dict],
     predict: Callable[[Path, dict, int], Iterable[Image.Image]],
+    *, key_weights: dict | None = None,
 ) -> int:
     """One compact binary PNG per frame and region. Discard temporary model inputs."""
     root = root.resolve(strict=True)
@@ -181,5 +183,7 @@ def write_masks(
                     })
         regions.sort(key=lambda r: r["frame_id"])
         request = {"burst_id": burst_id, "regions": regions}
+        if key_weights is not None:
+            request["key_weights"] = key_weights
         archive.writestr("regions.json", json.dumps(request, ensure_ascii=False, indent=2) + "\n")
     return len(regions) - len(direct)

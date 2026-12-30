@@ -67,11 +67,11 @@ $photos = '..\sample'
 .\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_0001.json
 ```
 
-默认只向标准输出写 JSON。加 `-o ..\sample_scores\trial.json` 可另存新文件。三项指标均为同一部位内数值越高越锐，量纲不同，分开比较。工具保留各项原始值，不合成总分或自动淘汰。详见[评分说明和实拍验证](docs/sharpness.md)。
+默认只向标准输出写 JSON。加 `-o ..\sample_scores\trial.json` 可另存新文件。三项指标均为同一部位内数值越高越锐，量纲不同，分开比较。工具保留各项原始值，另按整组统一的 `key_weights` 计算[加权特征分](docs/sharpness.md#加权特征分与排名)，省略时各重点部位等权。最终取舍由摄影师决定。详见[评分说明和实拍验证](docs/sharpness.md)。
 
 ### 给摄影师保存评分预览
 
-评分时加 `--previews`，每帧保存一张按 EXIF 转正的全尺寸无损 PNG。图上保留完整背景、选区轮廓、整体和重点分数、各部位 Tenengrad 及同部位排名。分数也写进副本的 EXIF。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
+评分时加 `--previews`，每帧保存一张按 EXIF 转正的全尺寸无损 PNG。左上角分三行显示整体锐度、重点锐度、加权特征分，每行都有自己的数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。分数和名次也写进副本的 EXIF。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_5513_5514.json --previews ..\sample_score_photos\review

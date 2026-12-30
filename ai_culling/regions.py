@@ -12,6 +12,7 @@ from PIL import Image, ImageOps
 
 from .manifest import Bursts
 from .polygons import raster_polygon
+from .rankings import normalized_weights
 
 Box = tuple[int, int, int, int]
 Size = tuple[int, int]
@@ -78,13 +79,23 @@ class _PackedMask:
         return (x + left, y + top, x + right, y + bottom), False, native.crop(bounds).convert("L")
 
 
+def _validate_weights(weights: dict, regions: list[dict]) -> None:
+    if not isinstance(weights, dict) or not isinstance(regions, list):
+        raise ValueError("key_weights 应为对象，regions 应为列表")
+    names = {r["region_id"] for r in regions if isinstance(r, dict)
+             and r.get("region_type") == "key" and isinstance(r.get("region_id"), str)}
+    normalized_weights(weights, names)
+
+
 def _parse_request(data: str) -> dict:
     request = json.loads(data)
-    if not isinstance(request, dict) or set(request) != {"burst_id", "regions"}:
+    if not isinstance(request, dict) or set(request) - {"key_weights"} != {"burst_id", "regions"}:
         raise ValueError("请求应为包含 burst_id 和 regions 的 JSON 对象")
     burst_id = request["burst_id"]
     if type(burst_id) is not int or burst_id < 1:
         raise ValueError("burst_id 必须是正整数")
+    if "key_weights" in request:
+        _validate_weights(request["key_weights"], request["regions"])
     return request
 
 
@@ -111,13 +122,16 @@ def read_region_request(path: Path) -> dict:
 
 
 def group_regions(
-    groups: Bursts, burst_id: int, regions: list[dict], *, allow_sam31: bool = False
+    groups: Bursts, burst_id: int, regions: list[dict], *, allow_sam31: bool = False,
+    key_weights: dict | None = None,
 ) -> Iterator[tuple[int, str, list[dict]]]:
     """Bind the request to the current list before reading any pixels."""
     if type(burst_id) is not int or not 1 <= burst_id <= len(groups):
         raise ValueError(f"burst_id 必须是有效组号，当前清单共 {len(groups)} 组")
     if not isinstance(regions, list) or not regions:
         raise ValueError("regions 必须是非空的区域列表")
+    if key_weights is not None:
+        _validate_weights(key_weights, regions)
     group = groups[burst_id - 1]
     by_frame: dict[int, dict[str, dict]] = {}
     allowed = {"frame_id", "region_id", "source", "region_type"} | GEOMETRY_KEYS
@@ -351,11 +365,12 @@ def _read_frame(
 
 
 def get_region_frames(
-    root: Path, groups: Bursts, burst_id: int, regions: list[dict], *, padding: int = 0
+    root: Path, groups: Bursts, burst_id: int, regions: list[dict], *, padding: int = 0,
+    key_weights: dict | None = None,
 ) -> Iterator[RegionFrame]:
     """Stream unmodified RGB windows with masks for local computation only."""
     root = root.resolve(strict=True)
-    for index, name, frame_regions in group_regions(groups, burst_id, regions):
+    for index, name, frame_regions in group_regions(groups, burst_id, regions, key_weights=key_weights):
         try:
             frame = _read_frame(root, name, index, frame_regions, padding)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:

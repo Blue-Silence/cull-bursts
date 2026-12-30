@@ -43,10 +43,10 @@ class Crop:
 
 
 def get_burst_crops(
-    root: Path, groups: Bursts, burst_id: int, regions: list[dict]
+    root: Path, groups: Bursts, burst_id: int, regions: list[dict], *, key_weights: dict | None = None,
 ) -> Iterator[Crop]:
     """Encode full-resolution PNGs only when the caller requests a visual check."""
-    for frame in get_region_frames(root, groups, burst_id, regions):
+    for frame in get_region_frames(root, groups, burst_id, regions, key_weights=key_weights):
         # Clear hidden RGB as well as alpha outside the requested union.
         canvas = Image.new("RGBA", frame.pixels.size)
         canvas.paste(frame.pixels, (0, 0), frame.masks.general_mask)
@@ -59,8 +59,9 @@ def get_burst_crops(
 
 
 def write_crop_zip(
-    destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict]
+    destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
+    key_weights: dict | None = None,
 ) -> int:
-    crops = get_burst_crops(root, groups, burst_id, regions)
+    crops = get_burst_crops(root, groups, burst_id, regions, key_weights=key_weights)
     header = {"burst_id": burst_id, "box_format": "xyxy_half_open", "space": "oriented_pixels"}
     return write_image_zip(destination, header, ((c.filename, c.png, c.metadata()) for c in crops))

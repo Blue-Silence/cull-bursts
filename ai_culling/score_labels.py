@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .rankings import competition_ranks, rank_text
 from .regions import Box, Size
 
 DARK = "#0C1926"
@@ -42,11 +43,9 @@ def ranked_frames(scores: dict, burst_id: int, items: list) -> dict[int, dict]:
             by_region[kind, name].append(details[name])
         ranked[index] = {**frame, "region_scores": details}
     for rows in by_region.values():
-        rank, previous = 0, None
-        for position, row in enumerate(sorted(rows, key=lambda r: -r["tenengrad"]), 1):
-            if row["tenengrad"] != previous:
-                rank, previous = position, row["tenengrad"]
-            row.update(rank=rank, count=len(rows))
+        ranks = competition_ranks([row["tenengrad"] for row in rows])
+        for row, rank in zip(rows, ranks, strict=True):
+            row.update(rank)
     return ranked
 
 
@@ -78,13 +77,19 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     scope = f"已评 {count}/{total} 张" if cn else f"Scored {count}/{total}"
     left = unit
     pad = round(unit * 0.75)
-    labels = ("整体", "重点") if cn else ("General", "Key")
-    values = [frame[k] for k in ("general_sharpness", "key_sharpness")]
-    nums = [f"{s['tenengrad']:.2f}" if s is not None else "--" for s in values]
-    col = max(round(label.getlength(k) + unit / 2 + title.getlength(n)) for k, n in zip(labels, nums))
-    width = min(w - 2 * left, max(2 * col + 3 * pad, round(unit * 17)))
-    height = round(unit * 4.85)
-    if width < 2 * col + 3 * pad or height + left > h:
+    labels = ("整体锐度", "重点锐度", "加权特征分") if cn else ("General", "Key", "Weighted key")
+    accents = (colors["general"], colors["key"], "#79E6B2")
+    metrics = ("general_sharpness", "key_sharpness", "weighted_key_score")
+    values = [frame[k]["tenengrad"] if frame[k] is not None else None for k in metrics[:2]]
+    values.append(frame["weighted_key_score"])
+    nums = [f"{v:.2f}" if v is not None else "--" for v in values]
+    ranks = [rank_text(frame["ranks"][key]) for key in metrics]
+    rank_width = round(max(map(title.getlength, ranks)))
+    required = round(max(map(label.getlength, labels)) + max(map(title.getlength, nums))
+                     + rank_width + 4 * pad)
+    width = min(w - 2 * left, max(required, unit * 17))
+    height = round(unit * 7.15)
+    if width < required or height + left > h:
         return None
     if name_font.getlength(name) + label.getlength(scope) + 3 * pad > width:
         name = "..." + name[-14:]
@@ -96,15 +101,13 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     y = left + unit
     draw.text((x, y), name, WHITE, font=name_font, anchor="lm")
     draw.text((right, y), scope, MUTED, font=label, anchor="rm")
-    y = left + round(unit * 2.2)
-    draw.text((x, y), "TENENGRAD", MUTED, font=small, anchor="lm")
-    draw.line((x + round(small.getlength("TENENGRAD")) + pad, y, right, y), fill="#425364")
-    y = left + round(unit * 3.65)
-    for i, kind in enumerate(("general", "key")):
-        start = x if i == 0 else right - col
-        draw.text((start, y), labels[i], colors[kind], font=label, anchor="lm")
-        draw.text((start + label.getlength(labels[i]) + unit / 2, y), nums[i], WHITE,
-                  font=title, anchor="lm")
+    y = left + round(unit * 1.95)
+    draw.line((x, y, right, y), fill="#425364", width=max(1, unit // 20))
+    for i, color in enumerate(accents):
+        y = left + round(unit * (2.85 + i * 1.62))
+        draw.text((x, y), labels[i], color, font=label, anchor="lm")
+        draw.text((right - rank_width - pad, y), nums[i], WHITE, font=title, anchor="rm")
+        draw.text((right, y), ranks[i], color, font=title, anchor="rm")
     return box
 
 
@@ -176,7 +179,7 @@ def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: di
             raise ValueError(f"区域 {name} 的评分坐标与预览不符")
         record["score"] = {k: score[k] for k in ("tenengrad", "rank", "count")}
         number = f"{score['tenengrad']:.2f}"
-        rank = f"#{score['rank']}/{score['count']}" if score["count"] > 1 else ""
+        rank = rank_text(score) if score["count"] > 1 else ""
         font = normal if name.isascii() else _font(round(unit * 0.9), False, True)
         if not font or not name.isprintable():
             name, font = "", normal

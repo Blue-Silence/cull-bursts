@@ -115,6 +115,14 @@ class ScorePreviewTests(unittest.TestCase):
                     embedded = json.loads(data[8:])
                     self.assertEqual(embedded["key_sharpness"], frame["key_sharpness"])
                     self.assertEqual(embedded["general_sharpness"], frame["general_sharpness"])
+                    for key in ("ranks", "weighted_key_score"):
+                        self.assertEqual(embedded[key], frame[key])
+                    for key in ("key_weights", "key_maxima"):
+                        self.assertEqual(embedded[key], manifest[key])
+                    self.assertIn("Weighted Key", exif[270])
+                    if embedded["frame_id"] == 1:
+                        self.assertIn("Weighted Key 100.00 #1/2", exif[270])
+                        self.assertEqual(embedded["ranks"]["general_sharpness"], {"rank": 1, "count": 3})
                     self.assertEqual(embedded["scored_count"], 3)
                     self.assertEqual(embedded["burst_size"], 4)
                     self.assertEqual(embedded["source"], frame["source"])
@@ -163,6 +171,33 @@ class ScorePreviewTests(unittest.TestCase):
                 self.assertIsNone(ImageChops.difference(native.crop(box), result.crop(box)).getbbox())
             self.assertIsNotNone(ImageChops.difference(native, result).getbbox())
         self.assertEqual(self.run_cli(score, "--previews", output)[0], 1)
+
+    def test_weighted_request_and_saved_legacy_scores_agree(self):
+        regions = self.regions + [
+            {"frame_id": n, "region_id": "edge", "region_type": "key", "box": [435, 240, 455, 290]}
+            for n in (1, 2, 3)
+        ]
+        legacy = score_burst(self.root, self.groups, 1, regions)
+        del legacy["key_weights"], legacy["key_maxima"]
+        for f in legacy["frames"]:
+            del f["weighted_key_score"], f["ranks"]
+        report = self.base / "old.json"
+        report.write_text(json.dumps(legacy))
+        self.request.write_text(json.dumps({"burst_id": 1, "regions": regions,
+                                            "key_weights": {"编号": 3, "edge": 1}}))
+        code, data, err = self.run_cli(score)
+        self.assertEqual(code, 0, err)
+        actual = json.loads(data)
+        self.assertEqual(actual["key_weights"], {"编号": .75, "edge": .25})
+        with patch("ai_culling.regions._read_frame", side_effect=AssertionError):
+            code, _, err = self.run_cli(render, "--scores", report, "-o", self.out)
+        self.assertEqual(code, 0, err)
+        with ZipFile(self.out) as z:
+            meta = json.loads(z.read("manifest.json"))
+            self.assertEqual(meta["key_weights"], actual["key_weights"])
+            for row, expected in zip(meta["frames"], actual["frames"], strict=True):
+                self.assertEqual(row["ranks"], expected["ranks"])
+                self.assertEqual(row["weighted_key_score"], expected["weighted_key_score"])
 
     def test_native_folder_not_published_after_late_failure(self):
         result = score_burst(self.root, self.groups, 1, self.regions)

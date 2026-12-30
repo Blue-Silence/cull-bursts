@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .archives import write_image_folder, write_image_zip
 from .manifest import Bursts
 from .previews import DEFAULT_MAX_SIDE, Preview, encode_preview, load_preview
+from .rankings import with_rankings
 from .regions import Box, Size, group_regions, prepare_regions
 from .score_exif import score_exif
 from .score_labels import draw_scores, ranked_frames
@@ -110,6 +111,16 @@ def _plain_labels(image: Image.Image, records: list[dict]) -> None:
 def get_region_previews(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
     max_side: int | None = None, scores: dict | None = None,
+    key_weights: dict | None = None,
+) -> Iterator[tuple[Preview, list[dict]]]:
+    if scores is not None:
+        scores = with_rankings(scores, key_weights)
+    return _render_previews(root, groups, burst_id, regions, max_side, scores)
+
+
+def _render_previews(
+    root: Path, groups: Bursts, burst_id: int, regions: list[dict],
+    max_side: int | None, scores: dict | None,
 ) -> Iterator[tuple[Preview, list[dict]]]:
     items = list(group_regions(groups, burst_id, regions))
     if scores is not None:
@@ -147,13 +158,17 @@ def get_region_previews(
 def write_region_previews(
     destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
     max_side: int | None = None, scores: dict | None = None,
+    key_weights: dict | None = None,
 ) -> int:
     if max_side is None and scores is None:
         max_side = DEFAULT_MAX_SIDE
-    items = get_region_previews(root, groups, burst_id, regions, max_side=max_side, scores=scores)
+    if scores is not None:
+        scores = with_rankings(scores, key_weights)
+    items = _render_previews(root, groups, burst_id, regions, max_side, scores)
     header = {"burst_id": burst_id, "max_side": max_side, "colors": COLORS}
     if scores is not None and 1 <= burst_id <= len(groups):
         header.update(metric="tenengrad", rank_scope="requested_frames", burst_size=len(groups[burst_id - 1]),
+                      key_weights=scores["key_weights"], key_maxima=scores["key_maxima"],
                       full_resolution=max_side is None, format="PNG" if max_side is None else "JPEG")
 
     def entries():
@@ -161,7 +176,7 @@ def write_region_previews(
             info = {**p.metadata(), "regions": records}
             if scores is not None:
                 row = scores["frames"][i]
-                for key in ("general_sharpness", "key_sharpness"):
+                for key in ("general_sharpness", "key_sharpness", "weighted_key_score", "ranks"):
                     info[key] = row[key]
             yield p.filename, p.data, info
 
@@ -173,8 +188,9 @@ def write_region_previews(
 def write_region_preview_zip(
     destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
     max_side: int | None = None, scores: dict | None = None,
+    key_weights: dict | None = None,
 ) -> int:
     if destination.suffix.lower() != ".zip":
         raise ValueError("单组输出文件须使用 .zip 扩展名")
     return write_region_previews(destination, root, groups, burst_id, regions,
-                                 max_side=max_side, scores=scores)
+                                 max_side=max_side, scores=scores, key_weights=key_weights)

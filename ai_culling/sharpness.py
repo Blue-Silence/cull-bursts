@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from .manifest import Bursts
+from .rankings import with_rankings
 from .regions import Box, RegionFrame, get_region_frames
 
 REBLUR_SIZE = 11
@@ -119,13 +120,15 @@ def _score_frame(frame: RegionFrame) -> dict:
     }
 
 
-def score_burst(root: Path, groups: Bursts, burst_id: int, regions: list[dict]) -> dict:
-    """Return only numbers and identifiers. No resampling, image output or ranking."""
-    frames = get_region_frames(root, groups, burst_id, regions, padding=PADDING)
-    return {
+def score_burst(
+    root: Path, groups: Bursts, burst_id: int, regions: list[dict], *, key_weights: dict | None = None,
+) -> dict:
+    """Measure native pixels once, then compare numeric results within this request."""
+    frames = get_region_frames(root, groups, burst_id, regions, padding=PADDING, key_weights=key_weights)
+    return with_rankings({
         "burst_id": burst_id,
         "method": "masked_sharpness_v1",
         "reblur_size": REBLUR_SIZE,
         "higher_is_sharper": True,
         "frames": [_score_frame(frame) for frame in frames],
-    }
+    }, key_weights)

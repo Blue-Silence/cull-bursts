@@ -41,7 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         with redirect_stdout(sys.stderr):
             from ai_culling.sam31 import Sam31
             predict = Sam31(args.checkpoint)
-            count = write_masks(args.output, root, burst_id, jobs, direct, predict)
+            count = write_masks(args.output, root, burst_id, jobs, direct, predict,
+                                key_weights=request.get("key_weights"))
         print(f"已生成 {args.output}，第 {burst_id} 组共 {count} 个 SAM 3.1 蒙版、{len(direct)} 个 Direct 区域")
         return 0
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, AssertionError) as error:

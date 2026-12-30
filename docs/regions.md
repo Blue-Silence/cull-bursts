@@ -6,6 +6,8 @@
 
 [完整示例](../examples/region_request.example.json)包含两帧。组号和帧号从 1 开始，以当前的 [Burst List](burst-list.md) 为准。建议填写 `source` 保证清单编辑后仍然对应同一张原片。
 
+可在 `burst_id` 同级指定 `key_weights`。GPT 根据拍摄意图在评分前为每个重点部位的 `region_id` 指定一个权重，全组共用。该字段随 SAM 蒙版包保留，只影响[加权特征分](sharpness.md#加权特征分与排名)，不改变选区。
+
 ```json
 {
   "burst_id": 1,

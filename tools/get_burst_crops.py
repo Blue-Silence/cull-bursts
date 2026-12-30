@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
         groups = read_bursts(args.source or root / "burst_list.txt")
         default = root.parent / f"{root.name}_crops" / f"burst_{burst_id:04d}.zip"
         output = args.output or default
-        count = write_crop_zip(output, root, groups, burst_id, request["regions"])
+        count = write_crop_zip(output, root, groups, **request)
         print(f"已生成 {output}，第 {burst_id} 组共 {count} 张 PNG，{len(request['regions'])} 个区域")
         return 0
     except (OSError, ValueError) as error:

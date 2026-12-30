@@ -9,7 +9,7 @@
 在仓库根目录打开 PowerShell。将[请求模板](../examples/crop_request.example.json)中的组号、帧号和区域替换为实际值，另存到仓库外。也可以先运行以下命令，在样本的第 1、2 张上试用模板。模板坐标仅用于演示输入格式。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.get_burst_crops ..\sample --request .\examples\crop_request.example.json -o ..\sample_crops\example.zip
+.\.venv\Scripts\python.exe -m tools.get_burst_crops ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request .\examples\crop_request.example.json -o ..\sample_crops\example.zip
 ```
 
 | 参数 | 作用 |
@@ -95,7 +95,7 @@ from ai_culling.crops import get_burst_crops
 from ai_culling.manifest import read_bursts
 
 root = Path("../sample")
-groups = read_bursts(root / "burst_list.txt")
+groups = read_bursts(Path("../archive/2026-12-30/sample-lists/burst_list.txt"))
 request = json.loads(Path("examples/crop_request.example.json").read_text(encoding="utf-8"))
 for crop in get_burst_crops(root, groups, **request):
     print(crop.metadata(), len(crop.png))

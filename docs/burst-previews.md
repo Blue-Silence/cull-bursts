@@ -7,7 +7,7 @@
 在仓库根目录打开 PowerShell。下例读取第 1 组的第 13、14 张，写入自定义 ZIP 文件。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.get_burst_previews ..\sample --burst-id 1 --start 13 --count 2 -o ..\review_pair.zip
+.\.venv\Scripts\python.exe -m tools.get_burst_previews ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --burst-id 1 --start 13 --count 2 -o ..\review_pair.zip
 ```
 
 | 参数 | 说明 |
@@ -53,7 +53,7 @@ from ai_culling.manifest import read_bursts
 from ai_culling.previews import get_burst_previews
 
 root = Path("../sample")
-groups = read_bursts(root / "burst_list.txt")
+groups = read_bursts(Path("../archive/2026-12-30/sample-lists/burst_list.txt"))
 for frame in get_burst_previews(root, groups, burst_id=1, start=13, count=2):
     print(frame.metadata(), len(frame.jpeg))
 ```

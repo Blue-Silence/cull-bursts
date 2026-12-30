@@ -31,17 +31,19 @@ python -m venv .venv
 
 ```powershell
 $photos = '..\sample'
-.\.venv\Scripts\python.exe -m tools.burst_list generate $photos --max-interval 0.5 --max-frames 20
+.\.venv\Scripts\python.exe -m tools.burst_list generate $photos --max-interval 0.5 --max-frames 20 -o ..\sample_demo_groups.txt
 ```
 
-样本目录中已保留旧清单。同一批 562 张照片按上述参数初分得到 63 组。核对旧版全图两两比较得到的 152 组时，使用 `.\.venv\Scripts\python.exe -m tools.burst_list check ..\sample --list ..\sample\burst_list_similarity_080.txt`。旧清单的部位标注依赖原组号和帧号，切换清单时需重新对应。
+这 562 张实拍照片按上述参数初分为 63 组。新建完整选片任务时，直接对 `..\sample` 运行 [Workflow](docs/workflow.md) 的 `init` 并指定初分参数，省略 `--list`。任务会自行保存清单。
+
+以下区域与评分示例使用本机归档 `..\archive\2026-12-30` 中最初的 58 组清单，以保持组号、帧号和历史标注对应。核对旧版全图两两比较得到的 152 组时，使用 `.\.venv\Scripts\python.exe -m tools.burst_list check ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list_similarity_080.txt`。使用自己的照片时需替换清单和标注。
 
 支持在同一目录或连拍中混用 `.jpg`、`.jpeg` 和 `.png`，扩展名不分大小写。导出 PNG 时请选择每通道 8 位并保留 EXIF 拍摄时间和亚秒。没有拍摄时间的照片会在清单末尾单列，可手动分组。16 位 PNG 暂不参与评分。输入格式和评分图输出格式独立。
 
 初分后，GPT 查看组内独立缩略图，在值得分别保留的主体、角度或动作变化处补切，只在清单中插入空行。摄影师仍可手工删除空行合并两组，或删除照片行排除该帧。保存清单后用下面的命令核对结果。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.burst_list check $photos
+.\.venv\Scripts\python.exe -m tools.burst_list check $photos --list ..\sample_demo_groups.txt
 ```
 
 `check` 按修改后的顺序列出各组和缺失文件，不会重排或写入。再次运行 `generate` 会保护已有清单。要尝试另一套参数，用 `-o` 另存。详见[命令和异常处理](docs/burst-list.md)。
@@ -52,19 +54,19 @@ $photos = '..\sample'
 
 首轮看图时可加 `--aesthetics-template` 生成美学评分表。GPT 根据完整构图、主体姿态和拍摄意图逐张填写 0–100 的分数及一句理由，按原片相对路径保存。详见[首轮美学评分](docs/aesthetics.md)。
 
-在仓库根目录运行。下面三条命令可以分别使用。
+在仓库根目录生成上面的 `sample_demo_groups.txt` 后，下面三条命令可以分别使用。
 
 ```powershell
 $photos = '..\sample'
 
 # 第 1 组的完整预览
-.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --burst-id 1 -o ..\first.zip
+.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --list ..\sample_demo_groups.txt --burst-id 1 -o ..\first.zip
 
-# 第 1 组的第 13、14 张，保留原序号
-.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --burst-id 1 --start 13 --count 2 --max-side 1536
+# 第 1 组的第 12、13 张，保留原序号
+.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --list ..\sample_demo_groups.txt --burst-id 1 --start 12 --count 2 --max-side 1536
 
 # 每组一个 ZIP，默认输出到 ..\sample_previews，已有目录时用 -o 指定新目录
-.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --all -o ..\sample_previews_v2
+.\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --list ..\sample_demo_groups.txt --all -o ..\sample_previews_v2
 ```
 
 清单改过后可将需要复核的组导出到新 ZIP。预览用于核对主体和定位，检查锐度时仍需读取全分辨率原片。详见[预览参数与索引格式](docs/burst-previews.md)。
@@ -79,10 +81,10 @@ $photos = '..\sample'
 
 ## 第三个工具 · 本地锐度评分
 
-复用标框请求，按清单顺序分别计算整体、重点和各部位的 Tenengrad、拉普拉斯方差与 Reblur 锐度。升级旧环境时先安装新版 `requirements.txt` 中的依赖。下面用实拍首组的第 13、14 张演示。
+复用标框请求，按清单顺序分别计算整体、重点和各部位的 Tenengrad、拉普拉斯方差与 Reblur 锐度。升级旧环境时先安装新版 `requirements.txt` 中的依赖。下面用归档的 58 组清单中第 1 组的第 13、14 张演示。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_0001.json
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request ..\archive\2026-12-30\sample_region_previews\region_request_0001.json
 ```
 
 评分时默认进行[主体相似度检查](docs/sharpness.md#主体相似度与补切)。工具在内存中裁出每张照片的 General 区域，比较轮廓和内部明暗结构。相似度不高于 0.80 时新开子组，分开计算排名和加权特征分。可用 `--min-subject-similarity` 调节或 `--no-subject-split` 关闭。用 `--refined-list` 将补切结果另存为新清单。
@@ -98,7 +100,7 @@ $photos = '..\sample'
 评分时加 `--previews`，每帧默认保存一张按 EXIF 转正的全尺寸 JPEG（质量 100，4:4:4）。如需无损副本，加 `--format png`。整批导出和已有评分补图也支持这个选项。左上角显示整体锐度、重点锐度、加权特征分。若照片根目录有匹配的 `aesthetics.json`，或用 `--aesthetics` 指定了评分表，再加一行紫色美学评分。每行都有独立数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。分数、名次及美学理由也写进副本的 EXIF。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_5513_5514.json --previews ..\sample_score_photos\review
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request ..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.json --previews ..\sample_score_photos\review
 ```
 
 ### 可选抽查 · 标框位置
@@ -106,7 +108,7 @@ $photos = '..\sample'
 查看标有蓝色整体框和橙色重点框的缩略图。该步骤不生成原始像素裁切。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request .\examples\region_request.example.json -o ..\region_check.zip
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request .\examples\region_request.example.json -o ..\region_check.zip
 ```
 
 ### 可选抽查 · 原始像素
@@ -114,7 +116,7 @@ $photos = '..\sample'
 在[请求文件](examples/crop_request.example.json)中逐帧指定一个或多个区域。工具从全分辨率 JPEG 读取这些区域，在一张透明 PNG 中保留各部位的原始像素和相对位置。每帧一张 PNG，按组写入 ZIP。可在缩略图或原片坐标中给出矩形和多边形，也可按归一化中心和原图尺寸指定矩形。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.get_burst_crops ..\sample --request .\examples\crop_request.example.json -o ..\sample_crops\example.zip
+.\.venv\Scripts\python.exe -m tools.get_burst_crops ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request .\examples\crop_request.example.json -o ..\sample_crops\example.zip
 ```
 
 把相同部位在不同帧中的 `region_id` 设为相同值。索引会保存每个区域的原图坐标和裁切图内坐标。详见[标框方法与输出说明](docs/burst-crops.md)。
@@ -130,7 +132,7 @@ $photos = '..\sample'
 [可选的 SAM 3.1 本地分割](docs/regions.md#可选分割)已接入逐组流程。[直升机示例](examples/sam31_exclude.example.json)在同一次标注中给出类别词 `helicopter`、整机粗框、主尾桨排除多边形和四处可比细节。GPT 逐张独立判断，也可以[只给粗框](examples/sam31_request.example.json)、指定前背景点或全程使用 Direct。以下命令可在不安装模型时检查提示和裁切范围。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.segment_regions ..\sample --request .\examples\sam31_exclude.example.json --plan
+.\.venv\Scripts\python.exe -m tools.segment_regions ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request .\examples\sam31_exclude.example.json --plan
 ```
 
 分割在独立环境运行一次。生成的本地蒙版 ZIP 可作为评分、预览和裁切工具的 `--request` 输入。只使用 Direct 时沿用原有命令和环境。

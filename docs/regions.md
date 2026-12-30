@@ -32,8 +32,8 @@
 
 ```powershell
 $req = '.\examples\polygon_request.example.json'
-.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $req -o ..\polygon_check.zip
-.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $req
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $req -o ..\polygon_check.zip
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $req
 ```
 
 - **多边形**用 `polygon` 按轮廓顺序列出至少三个不同的整数像素位置 `[x, y]`。可凹，顺逆时针均可，最后自动闭合，也允许末尾重复首点。重复顶点、自交、回折和退化轮廓会报错。部分越界按画幅裁剪，完全不可见的形状会报错。
@@ -75,7 +75,7 @@ from ai_culling.manifest import read_bursts
 from ai_culling.regions import get_region_frames, read_region_request
 
 root = Path("../sample")
-groups = read_bursts(root / "burst_list.txt")
+groups = read_bursts(Path("../archive/2026-12-30/sample-lists/burst_list.txt"))
 request = read_region_request(Path("examples/region_request.example.json"))
 for frame in get_region_frames(root, groups, **request, padding=2):
     masks = frame.masks
@@ -102,7 +102,7 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 在仓库根目录运行以下命令，抽查标框位置。该命令只生成缩略图和区域索引。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request .\examples\region_request.example.json -o ..\region_check.zip
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request .\examples\region_request.example.json -o ..\region_check.zip
 ```
 
 - 蓝色 G 为整体框，橙色 K 为重点框。框号按帧、按类型独立编号。以 `region_id` 跨帧对应同一部位。较长的名称或非 ASCII 名称在图上只显示编号，完整名称保存在索引中。
@@ -128,7 +128,7 @@ GPT 根据缩略图中的拍摄内容，逐个部位选择 Direct 或 AI-assiste
 
 ```powershell
 $req = '.\examples\sam31_request.example.json'
-.\.venv\Scripts\python.exe -m tools.segment_regions ..\sample --request $req --plan
+.\.venv\Scripts\python.exe -m tools.segment_regions ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $req --plan
 ```
 
 如果只想分割某个重点部位，也可以给出前景点和背景点。例如，以下记录在驾驶舱附近裁切，提示模型选择前景点所在区域。点位和实际效果需通过预览核对。
@@ -183,9 +183,9 @@ git clone https://github.com/facebookresearch/sam3.git ..\sam3
 ```powershell
 $req = '.\examples\sam31_request.example.json'
 $masks = '..\sample_masks\sam31_5513_5514.zip'
-& $sam -m tools.segment_regions ..\sample --request $req --checkpoint .\models\sam3.1_multiplex.pt -o $masks
-.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $masks -o ..\sample_region_previews\sam31_5513_5514.zip
-.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $masks
+& $sam -m tools.segment_regions ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $req --checkpoint .\models\sam3.1_multiplex.pt -o $masks
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $masks -o ..\sample_region_previews\sam31_5513_5514.zip
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $masks
 ```
 
 ### 蒙版复用和验证

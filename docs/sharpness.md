@@ -13,7 +13,7 @@
 在仓库根目录运行。下面的请求已经为两张实拍照片指定了对应区域。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_0001.json
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request ..\archive\2026-12-30\sample_region_previews\region_request_0001.json
 ```
 
 - 默认只将 JSON 写到标准输出。加 `-o ..\sample_scores\trial.json` 可以写入新文件，拒绝覆盖。所有请求帧都计算成功后才创建结果文件。
@@ -27,8 +27,8 @@ from ai_culling.regions import read_region_request
 from ai_culling.sharpness import score_burst
 
 root = Path("../sample")
-groups = read_bursts(root / "burst_list.txt")
-request = read_region_request(Path("../sample_region_previews/region_request_0001.json"))
+groups = read_bursts(Path("../archive/2026-12-30/sample-lists/burst_list.txt"))
+request = read_region_request(Path("../archive/2026-12-30/sample_region_previews/region_request_0001.json"))
 result = score_burst(root, groups, **request)
 for frame in result["frames"]:
     print(frame["source"], frame["weighted_key_score"], frame["ranks"])
@@ -41,7 +41,7 @@ for frame in result["frames"]:
 `score_sharpness` 默认在本次请求内复核主体。初分组时看全画面，这一步只看已经指定的 General 区域。两步只会拆组。主体阈值独立于初分阈值，初值暂取 0.80。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_polygon_0001.json --min-subject-similarity 0.80 --refined-list ..\sample\subject_review.txt
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request ..\archive\2026-12-30\sample_region_previews\region_request_polygon_0001.json --min-subject-similarity 0.80 --refined-list ..\subject_review.txt
 ```
 
 1. 每帧在本地读取一次原片窗口，同时提取主体小图和原始锐度指标。主体是扣除排除区后显式 General 区域的并集，保留相对位置和孔洞。支持矩形、多边形、`union` 和本地分割蒙版。越出 General 的 Key 像素仍参与整体锐度计算，但不扩大主体。
@@ -76,9 +76,9 @@ for frame in result["frames"]:
 独立使用评分工具时，先保存各组评分，等 GPT 和主体相似度检查都完成，再运行一次 `tools.finalize_groups`。输入为评分时的清单、同批评分报告及需要出图的原区域请求。下例复用原始 58 组清单中两组的实拍报告。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.finalize_groups ..\sample `
-  --scores ..\sample_subjects\5469_5470_boxes_scores.json ..\sample_ranked\burst_0004_scores.json `
-  --previews ..\sample_subjects\5469_5470_boxes_request.json ..\sample_ranked\burst_0004_request.json `
+.\.venv\Scripts\python.exe -m tools.finalize_groups ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt `
+  --scores ..\archive\2026-12-30\sample_subjects\5469_5470_boxes_scores.json ..\archive\2026-12-30\sample_ranked\burst_0004_scores.json `
+  --previews ..\archive\2026-12-30\sample_subjects\5469_5470_boxes_request.json ..\archive\2026-12-30\sample_ranked\burst_0004_request.json `
   -o ..\review_final
 ```
 
@@ -94,8 +94,8 @@ for frame in result["frames"]:
 给摄影师复核时，评分命令加 `--previews`。请求中的各帧全部算完后，直接从每张原片解码、转正，保留完整背景，在原尺寸上绘制轮廓和评分。默认输出全尺寸 JPEG（质量 100、4:4:4，无色度降采样）。需要无损保存时加 `--format png`，标注之外的 RGB 像素与本地解码结果相同。两种格式都保留 ICC 色彩配置。查看被文字或线条遮住的细节时仍需打开原片。Direct 请求和 SAM 蒙版包都能使用。
 
 ```powershell
-$req = '..\sample_region_previews\region_request_5513_5514.json'
-.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $req --previews ..\sample_score_photos\pair
+$req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.json'
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $req --previews ..\sample_score_photos\pair
 ```
 
 - 传入无扩展名的新目录，可直接逐张对比。也可指定 `.zip` 文件。只加 `--previews` 而不传路径时，有 `-o report.json` 则生成同目录的 `report.previews.zip`，否则生成照片根目录旁的 `<目录名>_score_previews/burst_XXXX.zip`。不会覆盖已有文件或目录。
@@ -109,7 +109,7 @@ $req = '..\sample_region_previews\region_request_5513_5514.json'
 已有评分 JSON 可以直接补图，沿用报告内的子组。旧报告也能补算名次和加权分。没有子组记录的旧报告按原请求范围排名，如需主体补切，请重新运行评分。优先使用请求指定的权重，其次沿用报告权重，两者都缺省时使用等权。补图不会改写原报告。工具会核对组号、帧顺序、文件名、部位、类型、外接矩形和有效像素数。改过原片或蒙版后请重新评分，即使文件名、外接矩形和像素数仍然相同。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $req --scores ..\sample_scores\sharpness_5513_5514.json -o ..\sample_score_photos\pair_review
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $req --scores ..\archive\2026-12-30\sample_scores\sharpness_5513_5514.json -o ..\sample_score_photos\pair_review
 ```
 
 ### 评分副本的 EXIF

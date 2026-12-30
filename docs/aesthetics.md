@@ -23,7 +23,7 @@ GPT 在复核初分组的独立缩略图时，逐张看完整画面，给出 0 �
 
 ```powershell
 $photos = '..\sample'
-$list = '..\sample\burst_list_similarity_080.txt'
+$list = '..\archive\2026-12-30\sample-lists\burst_list_similarity_080.txt'
 .\.venv\Scripts\python.exe -m tools.get_burst_previews $photos --list $list --burst-id 27 --aesthetics-template -o ..\first_pass_0027.zip
 ```
 
@@ -55,5 +55,5 @@ GPT 按缩略图包 `manifest.json` 中的 `source` 写回评分表。路径相�
 下面的实拍示例直接使用单独保存的第 27 组评分表与区域请求。
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.score_sharpness $photos --list $list --request ..\sample_subjects\5513_5514_request.json --aesthetics ..\sample_aesthetics\aesthetics.json -o ..\aesthetic_result.json --previews ..\aesthetic_review
+.\.venv\Scripts\python.exe -m tools.score_sharpness $photos --list $list --request ..\archive\2026-12-30\sample_subjects\5513_5514_request.json --aesthetics ..\archive\2026-12-30\sample_aesthetics\aesthetics.json -o ..\aesthetic_result.json --previews ..\aesthetic_review
 ```

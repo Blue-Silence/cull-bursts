@@ -14,6 +14,7 @@ from .aesthetics import read_reviews
 from .archives import new_folder, write_image_folder
 from .bursts import scan_photos
 from .final_groups import write_final_index
+from .key_alignment import inherited_drift
 from .manifest import Bursts, group_name, new_batch_id, read_batch_id, read_bursts, write_bursts
 from .previews import DEFAULT_MAX_SIDE, get_burst_previews, review_filenames
 from .region_previews import write_final_previews, write_region_previews
@@ -24,6 +25,7 @@ from .similarity import DEFAULT_MIN_SIMILARITY
 from .subjects import DEFAULT_SUBJECT_SIMILARITY
 from .workflow_exports import (assign_names, check_owner, keep_boundaries, load as _load, publish_folders,
                                recover, replace_json, save as _save, task_lock)
+from .workflow_keys import Located, prepare_keys
 
 
 def _stamp(root: Path, name: str) -> list[int]:
@@ -102,8 +104,11 @@ def _summary(report: dict) -> dict:
         for kind in ("general", "key"):
             summary[kind + "_tenengrad"] = (row[kind + "_sharpness"] or {}).get("tenengrad")
         frames.append(summary)
-    return {"burst_id": report["burst_id"], "subject_split": report.get("subject_split"),
-            "frames": frames}
+    summary = {"burst_id": report["burst_id"], "subject_split": report.get("subject_split"),
+               "frames": frames}
+    if "key_location" in report:
+        summary["key_location"] = report["key_location"]
+    return summary
 
 
 class Workflow:
@@ -239,15 +244,28 @@ class Workflow:
                 "list": str(work / "burst_list.txt"), "aesthetics": str(work / "aesthetics.json"),
                 "reviewed_list": str(reviewed), "parts": plan}
 
+    def _segment(self, destination, groups, request, checkpoint):
+        jobs, direct = plan_regions(self.root, groups, **request)
+        with redirect_stdout(sys.stderr):
+            from .sam31 import Sam31
+            if self._sam31 is None or not checkpoint or self._sam31.checkpoint != checkpoint.resolve():
+                self._sam31 = None
+                self._sam31 = Sam31(checkpoint)
+            write_masks(destination, self.root, request["burst_id"], jobs, direct, self._sam31,
+                        key_weights=request.get("key_weights"))
+
     def _score(
         self, folder: Path, groups: Bursts, number: int, path: Path,
-        checkpoint: Path | None, check: bool, cuts: set[int],
+        checkpoint: Path | None, check: bool, cuts: set[int], located: Located | None = None,
     ) -> tuple[str, dict]:
         suffix = path.suffix.lower()
         if suffix not in (".json", ".zip"):
             raise ValueError("每段请提供一个区域 JSON 或已分割的 ZIP")
-        saved = folder / f"regions_{number:04d}{suffix}"
-        shutil.copyfile(path, saved)
+        if located:
+            saved = located.snapshot(folder, number)
+        else:
+            saved = folder / f"regions_{number:04d}{suffix}"
+            shutil.copyfile(path, saved)
         request = read_region_request(saved)
         if request["burst_id"] != number:
             raise ValueError(f"{path.name} 的 burst_id 应为 {number}，请按 next 返回的分段顺序提交")
@@ -257,17 +275,8 @@ class Workflow:
         if any("sam31" in r for r in regions):
             if suffix != ".json":
                 raise ValueError("含 sam31 提示的请求请使用 JSON")
-            jobs, direct = plan_regions(self.root, groups, **request)
             saved = saved.with_suffix(".zip")
-            with redirect_stdout(sys.stderr):
-                from .sam31 import Sam31
-                # Reuse only model weights across submissions in this process.
-                # Each prompt gets fresh inference state in Sam31.__call__.
-                if self._sam31 is None or not checkpoint or self._sam31.checkpoint != checkpoint.resolve():
-                    self._sam31 = None
-                    self._sam31 = Sam31(checkpoint)
-                write_masks(saved, self.root, number, jobs, direct, self._sam31,
-                            key_weights=request.get("key_weights"))
+            self._segment(saved, groups, request, checkpoint)
             request = read_region_request(saved)
         covered = {i for i, _, _ in group_regions(groups, **request)}
         missing = sorted(set(range(1, len(groups[number - 1]) + 1)) - covered)
@@ -277,6 +286,9 @@ class Workflow:
                              min_subject_similarity=self.config["min_subject_similarity"])
         report = keep_boundaries(report, cuts)
         report["batch_id"] = self.batch
+        if located:
+            report["key_location"] = {"method": "D", "located": len(located.report["located"]),
+                                      "reviewed": len(located.report["review"])}
         _save(folder / f"scores_{number:04d}.json", report)
         summary = _summary(report)
         if check:
@@ -288,7 +300,7 @@ class Workflow:
 
     def submit(
         self, group: int, *, requests: list[Path] | None = None, checkpoint: Path | None = None,
-        check: bool = False, replace: bool = False, hold: bool = False,
+        check: bool = False, replace: bool = False, hold: bool = False, confirm_keys: bool = False,
     ) -> dict:
         state = self.status()
         if state["state"] == "pending" and state["pending_group"] != group:
@@ -310,6 +322,36 @@ class Workflow:
             requests = [work / f"regions_{number:04d}.json" for number in numbers]
         if len(requests) != len(parts):
             raise ValueError("每一段需要单独一份区域请求，请按 next 返回的顺序提交")
+        drafts = {n: read_region_request(p, workflow=True)
+                  for n, p in zip(numbers, requests, strict=True) if p.suffix.lower() == ".json"}
+        first = drafts.get(numbers.start)
+        if group > 1 and not confirm_keys and first and "locate_keys" not in first:
+            prior = self.done[group - 2]
+            anchor = (self.task / "accepted" / prior["revision"] / prior["requests"][-1]).with_suffix(".json")
+            prior_thumbs = self._work(group - 1) / "thumbnails"
+            if anchor.is_file() and (prior_thumbs / "manifest.json").is_file():
+                list(group_regions(groups, **first, allow_sam31=True))
+                reference = read_region_request(anchor)
+                drift = inherited_drift(reference, prior_thumbs, first, work / "thumbnails")
+                if drift:
+                    raise ValueError(
+                        f"疑似沿用上一组布局且首尾帧同向偏移：{', '.join(drift)}。"
+                        f"请核对本组缩略图，重新定位或用 align_keys 校准。"
+                        f"参考请求 {anchor}，参考缩略图 {prior_thumbs}，参考帧 {len(prior['parts'][-1])}。"
+                        "确认原位置正确时可加 --confirm-keys 提交。"
+                    )
+        # Complete localisation across all parts before scoring or creating a pending version.
+        locations, reviews = {}, []
+        for number, draft in drafts.items():
+            if "locate_keys" in draft:
+                locations[number], review = prepare_keys(
+                    work, groups, number, draft, checkpoint,
+                    lambda dest, req: self._segment(dest, groups, req, checkpoint))
+                if review:
+                    reviews.append(review)
+        if reviews:
+            return {**state, "state": "key_review", "group": group, "key_reviews": reviews,
+                    "action": "GPT 查看 review 中的缩略图，在 review_file 补 Direct 选区或标 absent 为 true，再按原参数 submit。"}
         revision = uuid4().hex
         prepared = self.task / "prepared" / revision
         files, reports = [], []
@@ -326,7 +368,8 @@ class Workflow:
             for number, path in zip(numbers, requests, strict=True):
                 stop = start + len(groups[number - 1])
                 cuts = {pos - start for pos in boundaries if start < pos < stop}
-                filename, summary = self._score(folder, groups, number, path, checkpoint, check or hold, cuts)
+                filename, summary = self._score(folder, groups, number, path, checkpoint, check or hold,
+                                                cuts, locations.get(number))
                 start = stop
                 files.append(filename)
                 reports.append(summary)

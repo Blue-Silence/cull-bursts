@@ -65,6 +65,53 @@ Spec 由 GPT 在审片时读取，命令行不解析 Markdown。已有请求、�
 
 默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，常规选片不填 `track_to`。模型只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名、EXIF 和 XMP。
 
+### 首尾定位与复核
+
+同一主体连续可见的分段，GPT 默认采用 D 做局部定位。每段至少三帧，每帧都给出同名 General 和必要的排除区。先在该段的首尾缩略图上核对相同特征，特别是小字、尾标与相邻舷窗。两端若同向偏移，即使模板匹配一致，也可能整段选错。不要用跨组外推得到的坐标代替首尾核对。
+
+在 `workflow submit` 的 JSON 草稿顶层声明要补齐的 ID，例如 `"locate_keys":{"subject":"body","keys":["badge"]}`。这是工作流专用字段。下面的例子中第 2 帧只需要给出主体。已有的中间帧 Key 优先，未列出的 ID 不会补齐。
+
+```json
+{
+  "burst_id": 1,
+  "locate_keys": {"subject": "body", "keys": ["badge"]},
+  "key_weights": {"badge": 1},
+  "regions": [
+    {"frame_id": 1, "source": "A.JPG", "region_id": "body", "region_type": "general", "preview_size": [1536,1024], "sam31": {"text": "helicopter", "box": [100,210,1420,840]}},
+    {"frame_id": 1, "source": "A.JPG", "region_id": "badge", "region_type": "key", "preview_size": [1536,1024], "box": [900,530,933,563]},
+    {"frame_id": 2, "source": "B.JPG", "region_id": "body", "region_type": "general", "preview_size": [1536,1024], "sam31": {"text": "helicopter", "box": [120,200,1440,830]}},
+    {"frame_id": 3, "source": "C.JPG", "region_id": "body", "region_type": "general", "preview_size": [1536,1024], "sam31": {"text": "helicopter", "box": [110,220,1430,850]}},
+    {"frame_id": 3, "source": "C.JPG", "region_id": "badge", "region_type": "key", "preview_size": [1536,1024], "box": [909,543,942,576]}
+  ]
+}
+```
+
+- `subject` 指定 SAM 蒙版或带 `preview_size` 的 Direct General。两端的 Key 须为同类型 Direct 矩形或多边形，带真实缩略图尺寸，外接宽高至少 7 px，完整位于画内。中间帧可手动指定。对于只出现几帧、已知中途不可见或不适合匹配的特征，逐张标注并从 `keys` 列表移除。保留原来的权重、并集、挖孔、排除区和单独使用 SAM 的 Key。
+- D 用主体蒙版分位中心和内部像素的主轴估计位移及转动。排除线不影响位置估计。首尾模板各在估计角的 ±3° 内试 5 个方向，搜索中心横纵各可移动 24 个缩略图像素。每个部位逐帧独立匹配。矩形宽高在首尾间插值，多边形和孔洞随较近一端的模板一起变换。只有可靠的位置才交给全分辨率评分。
+- 若出现弱匹配、多峰、贴边、两端位置不一致或主体轴不明确，`submit` 正常返回 JSON，`state` 为 `key_review`。这次提交不会评分、创建待发布版本或发布任何一段。查看 `key_reviews[].review` 的照片、特征、原因和 `preview`。GPT 直接看图复核，不走 A 或其他校准工具。
+- 每个 `review_file` 是只含失败项的 JSON 数组。保留条目顺序、`source`、`frame_id`、`region_id`、`preview_size`，直接在对应条目增加 `"box":[923,522,956,555]`、`polygon`（可带 `holes`）或 `union`。确认该处不可见时增加 `"absent":true`，如实保留缺项。空条目继续等待复核，删除条目不能跳过复核。
+- 只改复核文件，原样再次执行 `submit`（保留 `--checkpoint`、`--hold`、`--replace` 等）。同一草稿、分段与权重的蒙版及定位结果保存在 `work` 下的 `keys_...` 目录。部分填完也可以重交查看剩余项。`key_review` 是本次提交的返回值，进度仍停在原处，重启后可用相同提交找回复核路径。更改首尾标注、补切或更换模型后应按新结果复核。
+- 通过后，`reports[].key_location` 记录自动定位和复核数量，快照中保存 `key_matches_XXXX.json` 及完整区域请求。无 `locate_keys` 的草稿与已有蒙版 ZIP 沿用显式标注，原有留空含义不变。独立工具使用解析后的完整请求或蒙版包。
+
+### 校准转移的重点区域
+
+本节仅适用于没有声明 `locate_keys` 的既有逐帧草稿。D 请求不进行跨组仿射预检，`--confirm-keys` 无法跳过 D 的复核。
+
+同一主体经变焦、转向后，整体几何变换有时只能对准机身中段。先在当前段选一张代表帧核实每个小特征。沿用的框如果从第一张就有偏差，需要先修正参考帧，或找另一张已对准且显示同一物理部位的照片。工具只读取已有缩略图，按 `source` 查图，参考帧号使用参考请求的段内 `frame_id`。
+
+```powershell
+# 用 next 返回的本段 request 路径，示例参考帧为第 3 帧
+$request = Join-Path $task 'work\0001\regions_0001.json'
+$aligned = Join-Path $task 'work\0001\aligned_0001.json'
+& $py -X utf8 -m tools.align_keys $request --frame 3 --keys badge registration -o $aligned
+# 核对新草稿后再提交。多段时按 next 的顺序给出全部请求
+& $py -X utf8 -m tools.workflow submit $task --group 1 --request $aligned --hold
+```
+
+省略 `-o` 只诊断。提供 `-o` 时另存新 JSON，不覆盖文件。参考其他段时加 `--reference <参考JSON> --reference-thumbnails <参考组的thumbnails目录>`。当前请求默认使用旁边的 `thumbnails`，可用 `--thumbnails` 指定。校准只平移指定的带 `preview_size` 的 Direct Key 矩形或多边形，挖孔随外框平移。General、SAM、排除区和权重不变。检查 `adjusted` 的偏移方向和 `review` 中的未决项，尤其是重复图案、过小、贴边、遮挡或形变大的部位。工具使用固定参考帧逐张进行局部模板匹配，拒绝低相关、多个近似峰或反向匹配不一致的结果。移动超过 2 个缩略图像素才会修正。无法可靠匹配时保留原标注，按实际画面重新定位。
+
+`submit` 在分割和评分前检查上一初始组末段与本组首段。存在原请求 JSON 和缩略图、本段至少两帧、至少四个同名简单 Key 符合同一仿射变换时，抽查首尾两帧。某个部位两次都出现明显同向偏移时，命令指出部位及参考文件并停止本次提交，不创建待发布版本。先核实参考帧，再校准或重画。已人工核实原框准确时，`--confirm-keys` 仅跳过此项预检。单张、复杂并集、已有蒙版 ZIP 等情况仍依赖常规看图自检。
+
 ## 逐组导出和断点续跑
 
 `submit` 默认完成评分后立即出图。`exported` 列出这次的最终组名和原片，`accepted` 指向含分段清单、请求、蒙版、具名评分、图片索引及 `export.json` 的版本快照。`output` 下每个最终组一个子目录，里面只放评分照片。`done_groups` 统计已提交的初始组，`final_groups` 统计当前有效的最终组。跨会话先查 `status`，再按状态继续。

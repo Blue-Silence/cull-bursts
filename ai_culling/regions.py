@@ -110,9 +110,10 @@ def _validate_weights(weights: dict, regions: list[dict]) -> None:
     normalized_weights(weights, names)
 
 
-def _parse_request(data: str) -> dict:
+def _parse_request(data: str, *, workflow: bool = False) -> dict:
     request = json.loads(data)
-    if not isinstance(request, dict) or set(request) - {"key_weights"} != {"burst_id", "regions"}:
+    optional = {"key_weights", "locate_keys"} if workflow else {"key_weights"}
+    if not isinstance(request, dict) or set(request) - optional != {"burst_id", "regions"}:
         raise ValueError("请求应为包含 burst_id 和 regions 的 JSON 对象")
     burst_id = request["burst_id"]
     if type(burst_id) is not int or burst_id < 1:
@@ -122,10 +123,10 @@ def _parse_request(data: str) -> dict:
     return request
 
 
-def read_region_request(path: Path) -> dict:
+def read_region_request(path: Path, *, workflow: bool = False) -> dict:
     """Only read masks inside the bundle. Never extract or follow external paths."""
     if path.suffix.lower() != ".zip":
-        return _parse_request(path.read_text(encoding="utf-8-sig"))
+        return _parse_request(path.read_text(encoding="utf-8-sig"), workflow=workflow)
     try:
         with ZipFile(path) as archive:
             request = _parse_request(archive.read("regions.json").decode("utf-8-sig"))

@@ -40,7 +40,7 @@ def _parser() -> argparse.ArgumentParser:
                       default="jpeg", help="全尺寸评分照片格式，默认 JPEG 质量 100、4:4:4")
     status = commands.add_parser("status", help="查看进度和下一步")
     review = commands.add_parser("next", help="准备当前组，重复读取可刷新补切后的帧号")
-    submit = commands.add_parser("submit", help="逐组分割、补切、评分并立即导出")
+    submit = commands.add_parser("submit", help="逐组分割、定位、补切、评分并导出，定位失败返回 key_review")
     publish = commands.add_parser("publish", help="发布抽查通过的组或重试导出，不重新分割和评分")
     final = commands.add_parser("finalize", help="校验导出结果并汇总最新清单，不渲染照片")
     for sub in (status, review, submit, publish, final):
@@ -48,10 +48,11 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument("--group", type=_frames, help="查看指定初始组的工作文件")
     submit.add_argument("--group", type=_frames, required=True, help="next 返回的初始组号 group")
     submit.add_argument("--request", type=Path, nargs="+", dest="requests",
-                        help="按分段顺序指定区域 JSON 或蒙版 ZIP，默认使用 next 中的路径")
+                        help="按分段顺序指定区域 JSON（可含 locate_keys）或蒙版 ZIP，默认使用 next 中的路径")
     submit.add_argument("--checkpoint", type=Path, default=os.getenv("SAM31_CHECKPOINT"),
                         help="可选本地 SAM 3.1 权重，默认读取 SAM31_CHECKPOINT")
     submit.add_argument("--check", action="store_true", help="额外保存 1024 像素的评分缩略图供抽查")
+    submit.add_argument("--confirm-keys", action="store_true", help="已核对跨组复用的 Key 位置，跳过偏移预检")
     submit.add_argument("--hold", action="store_true", help="生成抽查图，等 publish 再导出全尺寸照片")
     publish.add_argument("--group", type=_frames, required=True, help="待发布的初始组号")
     submit.add_argument("--replace", action="store_true", help="修正已提交的组，保留旧版本")

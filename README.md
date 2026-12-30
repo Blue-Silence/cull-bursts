@@ -100,6 +100,8 @@ $photos = '..\sample'
 
 ## 指定整体区域和重点区域
 
+对至少三帧且能稳定对照的细节，GPT 默认使用[首尾定位与复核](docs/workflow.md#首尾定位与复核)。逐张标主体，核准首尾特征，在工作流草稿的 `locate_keys` 中列出相应 ID。本地用主体像素分布估计方向，逐帧、逐特征进行多角度匹配（D）。定位失败由 GPT 看图补框或确认不可见，复用已有 SAM 蒙版。未解决前不评分，不尝试 A。短段、已知遮挡和逐张手标仍可直接提交。旧草稿如需调整跨组复用的框，见[校准指定部位](docs/workflow.md#校准转移的重点区域)。
+
 在[区域请求](examples/region_request.example.json)中，用 `region_type` 区分覆盖主体的 `general` 和需要重点比较的 `key`。同一帧可混用矩形和多边形。重点部位也参与整体统计，各自蒙版中的重叠像素只计一次。
 
 [多边形示例](examples/polygon_request.example.json)用 `polygon` 圈出机身，用 `holes` 挖去尾桨开口，用 `union` 把起落架的多个形状合成一个部位。不同部位自动取并集。旧矩形请求可直接沿用。

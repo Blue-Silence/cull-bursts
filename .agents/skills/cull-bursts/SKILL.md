@@ -15,18 +15,24 @@ description: 用 AI 选片项目逐组审阅本地 JPEG 或 8 位 PNG 连拍，�
 ```powershell
 $py = '.\.venv\Scripts\python.exe'
 $task = '..\flight.culling'
-& $py -X utf8 -m tools.workflow init ..\flight --task $task -o ..\flight_score_photos --max-interval 0.5 --max-frames 20 --intent '直升机全机照，关注驾驶舱与编号'
+& $py -X utf8 -m tools.workflow init ..\flight --task $task -o ..\flight_score_photos --max-interval 0.5 --max-frames 20 --intent '全机照，兼顾动态感、完整性和机身上可辨认的细节'
 & $py -X utf8 -m tools.workflow status $task
 & $py -X utf8 -m tools.workflow next $task
 ```
 
 `review` 时逐组循环，`pending` 时先处理 `pending_group`，`ready` 时汇总已导出的照片，`complete` 时核对已有结果。`notes_count` 非零时查看任务 `task.json` 中的 `notes`，关注缺失时间、同刻快门等异常。用户只要部分组时按约定范围停止并报告进度。
 
+## 识别题材后主动查阅 Spec
+
+- 看过当组独立缩略图后，在补切、给美学分和选区之前，先识别主角和拍摄意图。主动打开仓库根目录的 [spec/README.md](../../../spec/README.md)，按索引从 [spec/general.md](../../../spec/general.md) 读到适用的大类通则和具体题材。读取文档内容，不能仅凭文件名或示例决定选区。
+- 同批已读且未变的内容可以复用。混合题材按主次参考相关路径，题材变化时补读，意图变化时重新判断。没有对应专篇就用已有层级自主判断。续跑或返工时也核对相关 Spec，特别注意已准备但尚未发布的旧标注。
+- 用户明确的拍摄意图和偏好优先。按实际画面运用建议，主动发现未列出的特征，不设数量或固定权重。摄影经验及例外维护在 `spec/`，工具支持范围以[区域定义](../../../docs/regions.md#主体与锐度的范围)为准。
+
 ## 每组照此顺序处理
 
-1. 运行 `next`，读取 `intent`。逐张打开返回的 `parts[].frames[].preview`，照片多时分批查看，保留相邻帧顺序。根据画面作判断，不能根据文件名、相机参数或之前一组的构图猜测。已有工作稿先核对再续写。
+1. 运行 `next`，读取 `intent`。逐张打开返回的 `parts[].frames[].preview`，照片多时分批查看，保留相邻帧顺序。按上节查阅适用 Spec，核对已有工作稿。不能根据文件名、相机参数或之前一组的构图猜测。
 2. 同组只保留一张是否会漏掉值得单独保留的主体、视角、动作或场景？需要补切时，仅在 `list` 指向的当组 `burst_list.txt` 插入空行。随后**重跑 `next`**，按新的 `parts` 取 `burst_id` 和从 1 开始的 `frame_id`。不要重命名缩略图、合并不同初始组、移动或删帧。
-3. 先填 `aesthetics` 指向的 `aesthetics.json`。保留每行 `source`，逐张给出 `aesthetic_score`（0–100）和一句具体的 `aesthetic_reason`。同批尺度一致。结合主体完整度、姿态、留白、背景干扰和拍摄意图。例如全机照截断机身或重要桨叶要明显扣分，特写按特写意图判断。美学分独立于锐度和组内排名，不强制选出满分。已有人工判断优先保留。确实无法判断时填 `null` 并解释原因。
+3. 先填 `aesthetics` 指向的 `aesthetics.json`。保留每行 `source`，逐张给出 `aesthetic_score`（0–100）和一句具体的 `aesthetic_reason`。按意图评价完整画面，包括不参与锐度计算的元素。同批使用一致的[美学尺度](../../../docs/aesthetics.md)，独立于锐度和组内排名，不强制选出满分。已有人工判断优先保留。确实无法判断时填 `null` 并解释原因。
 4. 为每个 `part` 在返回的 `request` 路径写一份 UTF-8 区域 JSON，覆盖每一帧。使用 `next` 返回的 `source` 和 `preview_size`，以转正缩略图左上角为原点。显示工具若再次缩放，先换算回该尺寸。每帧调整位置，保持同名部位和边界口径一致。不要逐帧挑纹理最强的不同位置。
 5. 以初始组号 `group` 提交本组所有段。需要发布前抽查时加 `--hold`。核对分段数、缺失值、排名和组名，发布成功后继续 `next`。不要求用户代填 JSON 或逐组确认。
 
@@ -46,9 +52,10 @@ $task = '..\flight.culling'
 }
 ```
 
-- General 覆盖整体有效主体，尽量剔除背景和非比较对象。Key 选择真正要比较的局部，如鸟眼、羽纹或机身文字。相同部位跨帧复用 `region_id`，同帧 ID 唯一。每段评分前固定一份 `key_weights`，涵盖所有 Key ID，重要部位权重更高。不可见的部位不要捏造，注明缺失。没有适合的重点时只填 General，省略权重。
+- 先判断完整主体和实际可测锐度的部位。按 Spec 排除独立运动、刻意模糊及干扰像素，逐一核对 General 和所有 Key。当前显式 General 决定主体相似度，整体锐度还会并入 Key。不要把整张主体蒙版直接当成有效锐度范围，也不要用零权重代替排除。
+- 从主体各处主动寻找值得比较的 Key，兼顾拍摄价值、细节敏感性、跨帧可比性和空间分布。不要为省事遗漏有价值的特征。相同部位跨帧复用 `region_id`，同帧 ID 唯一。按实际意图在每段评分前定一份覆盖所有 Key ID 的 `key_weights`。不可见的部位如实留缺，缺少正权重部位时加权分为空。没有合适的重点时只填 General，省略权重。
 - Direct 可用整数 `box`（左上含、右下不含）、`polygon`、多边形 `holes` 或 `union` 形状列表。结合 `docs/regions.md`，必要时查 `docs/burst-crops.md`。主体补切依赖 General，`missing_general` 表示该段跳过了这次检查。
-- 复杂轮廓可按需在该部位用 `"sam31":{"box":[左,上,右,下]}` 替换 Direct 形状。逐张独立抠图，每张重新指定提示，常规请求省略 `track_to`。多主体重叠时优先选 `points` 前背景点和 `crop_box`。本地默认填补小孔并对较大蒙版轻微外扩。需要保留细小开孔时可在 `sam31` 内设置 `fill_hole_area: 0`，背景贴近且干扰锐度时可设置 `dilate_px: 0`。同组同部位保持一致。检查细桨叶、镂空和相邻主体，必要时修改对应照片的提示后重交该组。只在本机环境和权重可用时使用。机身编号等易标注部位保持 Direct。若用户指定必须用 SAM 而运行失败，保留草稿并说明原因。其他场景可改用 Direct 并说明。不要自动下载权重。
+- 复杂轮廓可按需在该部位用 `"sam31":{"box":[左,上,右,下]}` 替换 Direct 形状。逐张独立抠图，每张重新指定提示，常规请求省略 `track_to`。多主体重叠时可用 `points` 前背景点和 `crop_box`。本地默认填补小孔并对较大蒙版轻微外扩。需要保留细小开孔时可在 `sam31` 内设置 `fill_hole_area: 0`，背景贴近且干扰锐度时可设置 `dilate_px: 0`。同组同部位保持一致。检查细长边缘、镂空、相邻主体与应排除的部分。若 SAM 仍选中干扰区域，改提示或用 Direct 替换相关区域，另加多边形无法从 SAM 蒙版扣除像素。只在本机环境和权重可用时使用。若用户指定必须用 SAM 而运行失败，保留草稿并说明原因。其他场景可改用 Direct 并说明。不要自动下载权重。
 
 ## 提交、抽查和交付
 

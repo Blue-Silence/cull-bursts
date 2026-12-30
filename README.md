@@ -6,7 +6,9 @@
 
 在本项目使用 [`$cull-bursts`](.agents/skills/cull-bursts/SKILL.md)，告诉 GPT 照片范围、拍摄意图和目标目录。例如在看直升机连拍时可以这样说。
 
-> 用 $cull-bursts 处理我指定的这个目录。全机照注意旋翼完整，重点比较驾驶舱和机身编号。按最终组保存评分图。
+> 用 $cull-bursts 处理我指定的这个目录。全机照注意旋翼完整和动态感，比较机身上适合判断清晰度的细节。按最终组保存评分图。
+
+GPT 看过缩略图后会查阅[摄影题材 Spec](spec/README.md)，据此辅助美学评价、锐度选区和补切。用户明确的意图和偏好优先。以[直升机](spec/aviation/helicopter.md)为例，整机构图要看桨尖，常规机身锐度则避开旋转桨叶，沿机身主动寻找徽章、尾标和细字等可比特征。部位和权重随画面决定。
 
 [逐组工作流](docs/workflow.md)把初分、独立缩略图、GPT 补切与美学评分、区域标注、本地主体复核、锐度评分和全尺寸导出串在一起。每提交一个初始组就能查看其全尺寸评分照片。需要抽查时先 `submit --hold`，确认后 `publish`。返工生成带 `-R1` 等后缀的新目录，保留旧图和后续组号。`finalize` 校验并只汇总最新版本。中断后说“继续处理 `flight.culling`”即可。工具入口为 `python -m tools.workflow --help`。以下独立工具仍可单独使用。
 
@@ -71,7 +73,7 @@ $photos = '..\sample'
 
 [多边形示例](examples/polygon_request.example.json)用 `polygon` 圈出机身，用 `holes` 挖去尾桨开口，用 `union` 把起落架的多个形状合成一个部位。不同部位自动取并集。旧矩形请求可直接沿用。
 
-本地模块直接读取全分辨率 JPEG 或 PNG，逐帧提供原始像素和两张蒙版，正常计算无需生成或传输裁切图。详见[区域定义与本地接口](docs/regions.md)。
+本地模块直接读取全分辨率 JPEG 或 PNG，逐帧提供原始像素和整体、重点锐度蒙版，正常计算无需生成或传输裁切图。当前没有从 SAM 蒙版统一扣除指定区域的操作。应排除的部分要在所有计分选区中避开，调整 General 还会影响主体补切。详见[主体与锐度的范围](docs/regions.md#主体与锐度的范围)。
 
 ## 第三个工具 · 本地锐度评分
 
@@ -137,6 +139,7 @@ $photos = '..\sample'
 
 ## 项目资料
 
+- [题材索引与维护约定](spec/README.md) · 新增题材或更新摄影经验通常只需维护 `spec/`
 - [分组规则及手工编辑](docs/burst-list.md)
 - [示例清单](examples/burst_list.example.txt)
 - [工具开发顺序](tools/README.md)

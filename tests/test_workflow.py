@@ -8,9 +8,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PIL import ExifTags, Image, ImageDraw, JpegImagePlugin
+from PIL import Image, ImageDraw, JpegImagePlugin
 
 from ai_culling.manifest import read_batch_id, read_bursts, write_bursts
+from ai_culling.score_metadata import read_score_metadata
 from ai_culling.workflow import Workflow
 from ai_culling.workflow_exports import replace_json
 from tools.workflow import main
@@ -173,7 +174,7 @@ class WorkflowTests(unittest.TestCase):
             with Image.open(photo) as img:
                 self.assertEqual(img.size, (720, 480))
                 self.assertEqual(JpegImagePlugin.get_sampling(img), 0)
-                data = json.loads(img.getexif().get_ifd(34665)[37510][8:])
+                data = read_score_metadata(img)
                 self.assertEqual(data["group_name"], group.name)
                 self.assertEqual(data["source"], name)
                 self.assertEqual(data["aesthetic_reason"], "机身完整")
@@ -258,8 +259,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(photos), 2)
         for photo in photos:
             with Image.open(photo) as image:
-                raw = image.getexif().get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.UserComment]
-                meta = json.loads(raw[8:])
+                meta = read_score_metadata(image)
                 self.assertEqual(meta["empty_regions"], expected)
                 self.assertIsNone(meta["weighted_key_score"])
                 self.assertEqual([r["region_id"] for r in meta["region_scores"]], ["body"])
@@ -306,7 +306,7 @@ class WorkflowTests(unittest.TestCase):
             with Image.open(path) as image:
                 exif = image.getexif()
                 self.assertIn(name, exif[270])
-                data = json.loads(exif.get_ifd(34665)[37510][8:])
+                data = read_score_metadata(image)
                 self.assertEqual((data["group_name"], data["version"], data["piece"]), (name, 2, i))
             manifest = read(Path(revised["accepted"]) / f"manifest_{i:04d}.json")
             self.assertEqual(manifest["frames"][0]["group_name"], name)

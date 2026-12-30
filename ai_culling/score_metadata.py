@@ -1,48 +1,84 @@
-"""Self-contained TIFF metadata for each full-resolution JPEG or PNG review copy."""
+"""Human-readable EXIF and embedded XMP scores for each full-resolution JPEG or PNG review copy."""
 
 import io
 import json
+from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape
 
-from PIL import ExifTags, TiffImagePlugin, TiffTags
+from PIL import ExifTags, Image, TiffImagePlugin, TiffTags
 
 from .aesthetics import score_text
 from .rankings import rank_text
 
-# JPEG APP1 has a two-byte length field and a six-byte Exif identifier.
-MAX_JPEG_TIFF_BYTES = 65533 - len(b"Exif\0\0")
+_SCHEMA = "ai_culling_scores_v1"
+_NAMESPACE = "urn:ai-culling:scores:1.0/"
+_SCORES = f"{{{_NAMESPACE}}}Scores"
 # Honeyview 5.38 reads UNICODE UserComment as big-endian even with a little-endian
 # BOM. Match the TIFF directories to the text. XPComment always stays UTF-16LE.
 _TIFF_ORDER = b"MM"
 
 
-def _comment_ifd(payload: dict, summary: str, offset: int) -> bytes:
-    """Windows can show UserComment ahead of XPComment. Lead with the readable summary."""
+@dataclass(frozen=True)
+class ScoreMetadata:
+    exif: bytes  # TIFF without the JPEG Exif identifier
+    xmp: bytes   # UTF-8 XML shared by JPEG APP1 and PNG iTXt
+
+
+def _xmp(payload: dict) -> bytes:
+    data = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        f'<rdf:Description rdf:about="" xmlns:aic="{_NAMESPACE}">'
+        f'<aic:Scores>{escape(data)}</aic:Scores>'
+        '</rdf:Description></rdf:RDF></x:xmpmeta>'
+    ).encode("utf-8")
+
+
+def read_score_metadata(image: Image.Image) -> dict:
+    """Read only the project's namespaced XMP property. Comments are display text."""
+    packet = image.info.get("xmp")
+    if not packet:
+        raise ValueError("图片中没有 XMP，请使用保留元数据的全尺寸评分图")
+    try:
+        root = ET.fromstring(packet)
+    except (ET.ParseError, LookupError) as exc:
+        raise ValueError("无法解析评分图的 XMP") from exc
+    # Simple XMP text properties can also be serialized as RDF attributes.
+    values = [node.text for node in root.iter(_SCORES)]
+    values.extend(node.attrib[_SCORES] for node in root.iter() if _SCORES in node.attrib)
+    if len(values) != 1 or not values[0]:
+        raise ValueError("XMP 中需要且仅能有一项非空的 aic:Scores")
+    try:
+        data = json.loads(values[0])
+    except json.JSONDecodeError as exc:
+        raise ValueError("XMP 中的 aic:Scores 不是有效 JSON") from exc
+    if not isinstance(data, dict) or data.get("schema") != _SCHEMA:
+        raise ValueError("不支持的 AI Culling 评分格式")
+    return data
+
+
+def _exif(summary: str, description: str) -> bytes:
+    exif = TiffImagePlugin.ImageFileDirectory_v2(prefix=_TIFF_ORDER)
+    exif[ExifTags.Base.Orientation] = 1
+    exif[ExifTags.Base.Software] = "AI Culling"
+    exif[ExifTags.Base.ImageDescription] = description.encode("ascii", "backslashreplace").decode("ascii")
+    exif[ExifTags.Base.XPComment] = (summary + "\0").encode("utf-16le")
     sub = TiffImagePlugin.ImageFileDirectory_v2(prefix=_TIFF_ORDER, group=ExifTags.IFD.Exif)
-    # Pillow otherwise infers BYTE for this bytes value. EXIF requires UNDEFINED.
     sub.tagtype[ExifTags.Base.UserComment] = TiffTags.UNDEFINED
-
-    def encode(fields: dict, ascii_only: bool) -> bytes:
-        data = json.dumps(fields, ensure_ascii=ascii_only, allow_nan=False, separators=(",", ":"))
-        if ascii_only:
-            raw = b"ASCII\0\0\0" + data.encode("ascii")
-        else:
-            raw = b"UNICODE\0" + data.encode("utf-16be")
-        sub[ExifTags.Base.UserComment] = raw
-        return sub.tobytes(offset)
-
-    ascii_only = summary.isascii()
-    encoded = encode({"summary": summary, **payload}, ascii_only)
-    if offset + len(encoded) <= MAX_JPEG_TIFF_BYTES:
-        return encoded
-    # Keep previously exportable JPEGs within APP1. XPComment still has the summary.
-    compact = encode(payload, ascii_only)
-    if not ascii_only and offset + len(compact) > MAX_JPEG_TIFF_BYTES:
-        compact = min(compact, encode(payload, True), key=len)
-    return compact
+    sub[ExifTags.Base.UserComment] = b"UNICODE\0" + summary.encode("utf-16be")
+    # Reserve the fixed-width offset before measuring IFD0 and its auxiliary data.
+    exif[ExifTags.IFD.Exif] = 0
+    exif[ExifTags.IFD.Exif] = 8 + len(exif.tobytes(8))
+    stream = io.BytesIO()
+    exif.save(stream)
+    sub.save(stream)
+    return stream.getvalue()
 
 
-def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) -> bytes:
+def score_metadata(scores: dict, frame: dict, records: list[dict], burst_size: int) -> ScoreMetadata:
     """Create new metadata, without inheriting camera orientation, GPS or private notes."""
     general, key = frame["general_sharpness"], frame["key_sharpness"]
 
@@ -53,7 +89,6 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
     weighted = frame["weighted_key_score"]
     number = f"{weighted:.2f}" if weighted is not None else "--"
     description, comment = [], []
-    reason = ""
     review = {}
     if "aesthetic_score" in frame:
         score = frame["aesthetic_score"]
@@ -65,9 +100,9 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         if reason:
             comment.append(reason)
     for en, zh, metric, display in (
-        ("Weighted Key", "加权特征", "weighted_key_score", number),
         ("General", "整体锐度", "general_sharpness", value(general)),
         ("Key", "重点锐度", "key_sharpness", value(key)),
+        ("Weighted Key", "加权特征", "weighted_key_score", number),
     ):
         result = f"{display} {rank_text(ranks[metric])}" if ranks[metric] else display
         description.append(f"{en} {result}")
@@ -79,6 +114,7 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         group_number = f"{frame['subject_group']}/{frame['subject_group_count']}"
         description.append(f"Group {group_number}")
         comment.append(f"分组 {group_number}")
+    summary = "\n".join(comment)
     details = ["Tenengrad"]
     regions = []
     for record in records:
@@ -88,9 +124,10 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         rank = f" {rank_text(row)}" if row["count"] > 1 else ""
         details.append(f"{label} {' '.join(name.split())} {value(row)}{rank}")
     payload = {
+        "summary": summary,
         **review,
         "weighted_key_score": weighted,
-        "schema": "ai_culling_scores_v1",
+        "schema": _SCHEMA,
         "method": scores["method"],
         "metric": "tenengrad",
         "burst_id": scores["burst_id"],
@@ -120,21 +157,4 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         payload.update(subject_group=group["id"], subject_group_size=len(group["frame_ids"]),
                        subject_group_count=len(scores["subject_groups"]), key_maxima=group["key_maxima"],
                        subject_match=frame.get("subject_match"), subject_split=scores["subject_split"])
-    exif = TiffImagePlugin.ImageFileDirectory_v2(prefix=_TIFF_ORDER)
-    exif[ExifTags.Base.Orientation] = 1
-    exif[ExifTags.Base.Software] = "AI Culling"
-    text = " | ".join(description + details)
-    exif[ExifTags.Base.ImageDescription] = text.encode("ascii", "backslashreplace").decode("ascii")
-    exif[ExifTags.Base.XPComment] = (" | ".join(comment + details) + "\0").encode("utf-16le")
-    # Keep ASCII-only reviews readable without Unicode escapes in the JSON.
-    summary = comment
-    if reason.isascii():
-        summary = description.copy()
-        if reason:
-            summary.insert(1, reason)
-    # Reserve the fixed-width offset before measuring IFD0 and its auxiliary data.
-    exif[ExifTags.IFD.Exif] = 0
-    exif[ExifTags.IFD.Exif] = 8 + len(exif.tobytes(8))
-    stream = io.BytesIO()
-    exif.save(stream)
-    return stream.getvalue() + _comment_ifd(payload, " | ".join(summary), stream.tell())
+    return ScoreMetadata(_exif(summary, " | ".join(description + details)), _xmp(payload))

@@ -6,16 +6,19 @@ from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, PngImagePlugin
 
 from .archives import write_image_zip
 from .manifest import Bursts
 from .photos import PHOTO_FORMATS, open_photo
-from .score_exif import MAX_JPEG_TIFF_BYTES
+from .score_metadata import ScoreMetadata
 
 DEFAULT_MAX_SIDE = 1536
 REVIEW_QUALITY = 100
 THUMBNAIL_QUALITY = 90
+# Each JPEG APP1 segment reserves two bytes for the length and its own identifier.
+MAX_JPEG_TIFF_BYTES = 65533 - len(b"Exif\0\0")
+MAX_JPEG_XMP_BYTES = 65533 - len(b"http://ns.adobe.com/xap/1.0/\0")
 
 
 def review_filenames(frames: Iterable[tuple[str, str]], fmt: str) -> Iterator[str]:
@@ -114,22 +117,33 @@ def load_preview(root: Path, name: str, max_side: int | None) -> tuple[Image.Ima
 
 def encode_preview(
     image: Image.Image, name: str, index: int, original_size: tuple[int, int], orientation: int,
-    *, score_exif: bytes | None = None, preview_format: str = "JPEG", review_name: str | None = None,
+    *, metadata: ScoreMetadata | None = None, preview_format: str = "JPEG", review_name: str | None = None,
 ) -> Preview:
     data = io.BytesIO()
     fmt = preview_format.upper()
     profile = image.info.get("icc_profile")
     if fmt == "PNG":
-        image.save(data, "PNG", compress_level=2, exif=score_exif or b"", icc_profile=profile)
+        info = PngImagePlugin.PngInfo()
+        if metadata:
+            info.add_itxt("XML:com.adobe.xmp", metadata.xmp.decode("utf-8"))
+        image.save(data, "PNG", compress_level=2, exif=metadata.exif if metadata else b"",
+                   pnginfo=info, icc_profile=profile)
     elif fmt == "JPEG":
-        # JPEG APP1 needs the Exif identifier before the TIFF bytes used by PNG.
-        if score_exif is not None and len(score_exif) > MAX_JPEG_TIFF_BYTES:
+        if metadata and len(metadata.exif) > MAX_JPEG_TIFF_BYTES:
             raise ValueError("评分 EXIF 超出 JPEG 容量，请用 --format png 保留完整评分")
-        exif = b"Exif\0\0" + score_exif if score_exif is not None else b""
-        quality = REVIEW_QUALITY if score_exif is not None else THUMBNAIL_QUALITY
-        image.save(data, "JPEG", quality=quality, subsampling=0, exif=exif, icc_profile=profile)
+        if metadata and len(metadata.xmp) > MAX_JPEG_XMP_BYTES:
+            raise ValueError("评分 XMP 超出 JPEG 容量，请用 --format png 保留完整评分")
+        exif = b"Exif\0\0" + metadata.exif if metadata else b""
+        quality = REVIEW_QUALITY if metadata else THUMBNAIL_QUALITY
+        image.save(data, "JPEG", quality=quality, subsampling=0, exif=exif,
+                   xmp=metadata.xmp if metadata else b"", icc_profile=profile)
     else:
         raise ValueError("图片格式须为 JPEG 或 PNG")
+    if metadata:
+        # Check headers only. Older Pillow releases can silently ignore xmp=.
+        with Image.open(data) as saved:
+            if saved.info.get("xmp") != metadata.xmp:
+                raise ValueError("评分图缺少完整 XMP，请确认已安装 Pillow>=11.0")
     return Preview(index, name, original_size, orientation, image.size, data.getvalue(), fmt, review_name)
 
 

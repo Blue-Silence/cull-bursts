@@ -86,7 +86,7 @@ for frame in result["frames"]:
 - [批次标识](burst-list.md#生成与检查)取自初分清单旁的 `.batch.json`。缺失时沿用报告中的批次，二者都没有时按收尾当天生成新批次。组名由初分日期、三位随机数和最终序号组成，例如 `261230-113-0005`。整批从 `0001` 连续编号。旧版长批次号仍按原值核对，重新汇总时取两位年份和随机数末三位显示。上例中第 1 组拆成两组，原第 4 组顺延至第 5 组。
 - `-o` 指定新的目标目录。每个有评分图的最终组各占一个子目录，里面只放照片，例如 `261230-113-0003/DSC_5513.JPG`。同一输入组拆成两组时会分开保存。只生成有图的目录，未出图的组仍参与编号。
 - 目标目录顶层的 `burst_list.txt` 是补切后的清单，`final_groups.json` 按最终顺序列出组名和原片路径。`scores_XXXX.json` 和 `manifest_XXXX.json` 的文件编号保留输入组号，方便复用原请求。图片索引中的 `preview` 为相对于目标目录的路径。每帧的 `group_name`、`final_group_id` 和 `final_group_size` 分别表示最终组名、序号和张数。原评分、原清单与照片不变。
-- `--previews` 可省略，或传入一个或多个请求 JSON 或蒙版 ZIP。最终组名显示在评分图左上角，同时进入图片索引和全尺寸 JPEG 或 PNG 的 EXIF。可用 `--max-side` 改出无 EXIF 的小图。重新出图时用 `get_region_previews --scores` 读取带组名的报告、**评分时的清单**和原请求，无需重新测量或编号。补图时指定新目录也会按已保存的组名分目录。
+- `--previews` 可省略，或传入一个或多个请求 JSON 或蒙版 ZIP。最终组名显示在评分图左上角，同时进入图片索引和全尺寸 JPEG 或 PNG 的 EXIF 摘要和 XMP 评分。可用 `--max-side` 改出不含评分元数据的小图。重新出图时用 `get_region_previews --scores` 读取带组名的报告、**评分时的清单**和原请求，无需重新测量或编号。补图时指定新目录也会按已保存的组名分目录。
 - 单组 `score_sharpness --previews` 供过程复核，尚未分配最终组名。修改分界后请重新汇总整批结果，避免使用旧编号。
 
 ## 保存评分预览
@@ -103,7 +103,7 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 - 传入无扩展名的新目录，可直接逐张对比。也可指定 `.zip` 文件。只加 `--previews` 而不传路径时，有 `-o report.json` 则生成同目录的 `report.previews.zip`，否则生成照片根目录旁的 `<目录名>_score_previews/burst_XXXX.zip`。不会覆盖已有文件或目录。
 - `score_sharpness --previews`、`finalize_groups --previews` 和 `get_region_previews --scores` 统一支持 `--format jpeg`（默认）和 `--format png`。Python 调用使用 `preview_format="PNG"` 选择无损输出。图片索引记录 `format`，JPEG 还记录 `jpeg_quality` 和 `jpeg_subsampling`。
 - JPEG 质量 100 仍有损。四张 8256 × 5504 的实拍评分图合计 166.04 MiB，同批 PNG 为 274.07 MiB。评分计算在导出前已完成，切换格式不改变分数或排名。
-- 需要轻量副本时加 `--max-side 1536`，缩略图不含 EXIF，默认 JPEG 质量 90。普通缩略图和标框抽查仍默认长边 1536。
+- 需要轻量副本时加 `--max-side 1536`，缩略图不含 EXIF 和 XMP，默认 JPEG 质量 90。普通缩略图和标框抽查仍默认长边 1536。
 - 左上角标出文件名、已评张数与整组张数（拆组时改为子组序号），以及整体锐度、重点锐度、加权特征分各自的数值和名次。若匹配到美学记录，紫色第四行显示美学分和名次。标签用短线连接实际轮廓，青色 G 表示整体区域，橙色 K 表示重点区域。一个 `union` 共用一个标签。
 - 部位排名只比较当前子组中类型和 `region_id` 相同的帧。仅有一张可比时，部位标签省略名次，左上角的有效汇总项仍标 `#1/1`。部位排名仅供复核，选片建议仍需结合其他证据。
 - `manifest.json` 和评分报告都记录归一化权重 `key_weights`、参与加权部位的最高值 `key_maxima`、每帧的锐度汇总、可选美学分与理由、各项名次 `ranks`。清单还保留选区轮廓和每个部位的 `score`，其中 `tenengrad`、`rank` 和 `count` 分别是原值、名次和可比帧数。标注图只在本地保存。
@@ -114,31 +114,41 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 .\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $req --scores ..\archive\2026-12-30\sample_scores\sharpness_5513_5514.json -o ..\sample_score_photos\pair_review
 ```
 
-### 评分副本的 EXIF
+### 评分副本的 EXIF 和 XMP
 
-全尺寸 JPEG 和 PNG 评分图均写入新的 EXIF，移出目录后仍可读取评分。原片和原片元数据保持不变。副本的方向为 1，不复制原片的 GPS、备注或其他拍摄信息。如果评分数据超过 JPEG 单个 EXIF 段的容量，工具会提示用 `--format png` 重新导出，保留完整记录。
+全尺寸 JPEG、PNG 的 EXIF 评论只显示中文摘要。Honeyview 5.38 按 `Tab` 展开评论，Windows 文件属性中查看“备注”。例如 DSC_5964 的一份评分副本显示以下六行。
+
+```text
+美学 75/100 #13/20
+机身位置均衡，左伸桨叶稍缺。
+整体锐度 4315.29 #12/20
+重点锐度 5973.86 #11/20
+加权特征 72.27 #12/20
+组号 261230-053-0062
+```
 
 | 字段 | 保存内容 |
 | --- | --- |
-| `ImageDescription` | ASCII 评分摘要，有美学记录时以美学分和名次开头，随后为加权特征分、整体与重点锐度、组号和部位明细 |
-| `XPComment` | UTF-16LE 中文注释。先显示美学分、名次和一句理由，再列锐度汇总、组号、算法和各部位明细。没有美学记录时直接显示锐度汇总 |
-| `ExifIFD.UserComment` | 8 字节编码标记后为 JSON。首项 `summary` 汇总美学分、名次、理由（如有）、锐度与组号，随后是各项结构化数据。保留组号、帧号、原文件名、已评与整组张数、原始指标、锐度汇总、各项名次、归一化权重、当前子组的部位最高值、像素数、各部位原片坐标和名次，以及启用主体补切时的子组与匹配信息 |
+| EXIF `UserComment` | 换行分隔的美学分、理由、三项锐度和组号。没有美学记录时从锐度开始。采用 `UNICODE` 标记、无 BOM 的 UTF-16BE 和大端 TIFF 目录 |
+| EXIF `XPComment` | 同一份中文摘要，UTF-16LE 编码 |
+| EXIF `ImageDescription` | ASCII 评分、名次及部位明细 |
+| XMP `aic:Scores` | UTF-8 XML 内的完整 `ai_culling_scores_v1` JSON，包含摘要、保留原有换行的评语、帧号、文件名、组名、版本、权重、原始指标、各部位原片坐标与排名等 |
 
-看图软件可以选字段时，优先查看 `XPComment`。本机 Windows 的 JPEG 文件属性“备注”优先显示 `UserComment`，开头的 `summary` 便于在有限宽度内直接阅读。旧版或超出 JPEG 容量的长记录可能省略这个重复摘要，完整理由和分数仍保留。`XPComment` 不受影响。
+XMP 命名空间为 `urn:ai-culling:scores:1.0/`。JPEG 使用独立的 APP1 段，PNG 使用 `XML:com.adobe.xmp` 文本块。数据随图片一起复制，无需额外的 `.xmp` 文件。仅写入评分副本，方向为 1，保留可用的 ICC 色彩配置，不转存原片的 GPS、备注或 XMP。若 EXIF 或 XMP 超过 JPEG 单段容量，改用 `--format png` 保留完整记录。
 
-`UserComment` 的中文摘要使用 `UNICODE` 标记和无 BOM 的 UTF-16BE，TIFF 目录也采用大端字节序（`MM`）。`XPComment` 保持 UTF-16LE。英文摘要和需要节省空间的长记录可沿用 `ASCII` 标记和转义 JSON。新旧记录都可以把标记后的字节直接交给 `json.loads`，无需预先解码。
+用以下命令从单张评分图读取完整 JSON。读取器只识别 XMP 中的 `aic:Scores`。缩略图、只有 EXIF 的图片、被其他软件清除 XMP 的副本均无法提供完整记录。
 
-在本机 Honeyview 5.38 中查看 JPEG，按 `Tab` 可切换 EXIF 面板。面板的“评论”会显示 `UserComment` 的摘要及后续 JSON。用 DSC_5964 对照时，UTF-16LE 的正文有无 BOM 都出现乱码，改用无 BOM 的 UTF-16BE 后，Honeyview 与 Windows 文件属性均能显示中文。
+```powershell
+.\.venv\Scripts\python.exe -m tools.read_score_metadata ..\review_final\261230-113-0003\DSC_5513.JPG
+```
 
 ```python
-import json
-from PIL import Image, ExifTags
+from PIL import Image
+from ai_culling.score_metadata import read_score_metadata
 
 with Image.open("../review_final/261230-113-0003/DSC_5513.JPG") as image:
-    exif = image.getexif()
-    print(bytes(exif[ExifTags.Base.XPComment]).decode("utf-16le").rstrip("\0"))
-    comment = exif.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.UserComment]
-    detail = json.loads(comment[8:])
+    detail = read_score_metadata(image)
+    print(detail["summary"])
 ```
 
 ## 如何读结果

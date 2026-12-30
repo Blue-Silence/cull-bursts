@@ -13,6 +13,7 @@ from PIL import Image
 from ai_culling.aesthetics import read_reviews
 from ai_culling.rankings import with_rankings
 from ai_culling.score_labels import _header
+from ai_culling.score_metadata import read_score_metadata
 from tests.test_previews import make_photo
 from tests.test_rankings import frame
 from tools.get_burst_previews import main as previews
@@ -78,27 +79,25 @@ class AestheticTests(unittest.TestCase):
             with Image.open(folder / info["preview"]) as image:
                 exif = image.getexif()
                 raw = exif.get_ifd(34665)[37510]
-                meta = json.loads(raw[8:])
+                meta = read_score_metadata(image)
                 self.assertEqual(next(iter(meta)), "summary")
                 for key in ("aesthetic_score", "aesthetic_reason", "ranks"):
                     self.assertEqual(row[key], info[key])
                     self.assertEqual(row[key], meta[key])
-                comment = bytes(exif[40092]).decode("utf-16le")
+                # Honeyview and Windows must show the same text without raw JSON.
+                comment = bytes(exif[40092]).decode("utf-16le").rstrip("\0")
+                self.assertTrue(image.info["exif"].startswith(b"Exif\0\0MM\0*"))
+                self.assertEqual(raw, b"UNICODE\0" + comment.encode("utf-16be"))
+                self.assertEqual(meta["summary"], comment)
+                self.assertNotIn("region_scores", comment)
                 if row["aesthetic_score"] is None:
-                    self.assertTrue(comment.startswith("美学待评 | 加权特征 "))
-                    self.assertTrue(exif[270].startswith("Aesthetic -- | Weighted Key "))
+                    self.assertTrue(comment.startswith("美学待评\n整体锐度 "))
+                    self.assertTrue(exif[270].startswith("Aesthetic -- | General "))
                     continue
                 rating = "0/100 #2/2" if row["aesthetic_score"] == 0 else "85/100 #1/2"
                 reason = " ".join(row["aesthetic_reason"].split())
-                self.assertTrue(comment.startswith(f"美学 {rating} | {reason} | 加权特征 "))
-                self.assertTrue(exif[270].startswith(f"Aesthetic {rating} | Weighted Key "))
-                # Honeyview 5.38 expects UTF-16BE. The JSON opening brace follows
-                # the encoding marker directly, with no byte order mark.
-                self.assertTrue(image.info["exif"].startswith(b"Exif\0\0MM\0*"))
-                self.assertEqual(raw[:10], b"UNICODE\0\0{")
-                self.assertEqual(meta["summary"], comment.split(" | Tenengrad")[0])
-                self.assertTrue(raw[8:].decode("utf-16be").startswith(
-                    '{"summary":"美学 ' + rating + ' | ' + reason))
+                self.assertTrue(comment.startswith(f"美学 {rating}\n{reason}\n整体锐度 "))
+                self.assertTrue(exif[270].startswith(f"Aesthetic {rating} | General "))
         self.save(self.sheet, {"frames": [dict(second, aesthetic_score=88)]})
         with patch("ai_culling.regions._read_frame", side_effect=AssertionError):
             for n, extra, expected in [(1, [], 85), (2, ["--aesthetics", self.sheet], 88)]:

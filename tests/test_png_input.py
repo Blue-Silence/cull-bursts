@@ -16,6 +16,7 @@ from ai_culling.crops import get_burst_crops
 from ai_culling.manifest import read_bursts, write_bursts
 from ai_culling.previews import get_burst_previews, review_filenames
 from ai_culling.region_previews import get_region_previews
+from ai_culling.score_metadata import read_score_metadata
 from ai_culling.segmentation import plan_regions, write_masks
 from ai_culling.sharpness import score_burst
 from tests.test_bursts import CLOCK, HALF, run_cli
@@ -76,7 +77,7 @@ class PngInputTests(unittest.TestCase):
             with Image.open(io.BytesIO(review.data)) as image:
                 self.assertEqual((image.format, image.size), (fmt, self.pixels.size))
                 self.assertEqual(image.info["icc_profile"], b"png-profile")
-                payload = json.loads(image.getexif().get_ifd(34665)[37510][8:])
+                payload = read_score_metadata(image)
                 self.assertEqual(payload["source"], self.png.name)
                 if fmt == "JPEG":
                     self.assertEqual(JpegImagePlugin.get_sampling(image), 0)

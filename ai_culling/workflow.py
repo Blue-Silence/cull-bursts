@@ -511,7 +511,7 @@ class Workflow:
                                   "snapshot_burst_id": item["burst_id"], "burst_id": item["burst_id"] + offset})
                 for report, manifest in self._validate_entry(entry, folder, self.output):
                     # Earlier rework may change the reviewed-list positions. Preserve
-                    # the original request IDs in the snapshot and the photo EXIF.
+                    # the original request IDs in the snapshot and the photo XMP.
                     number = len(named) + 1
                     for data in (report, manifest):
                         data.update(snapshot_burst_id=data["burst_id"], burst_id=number)

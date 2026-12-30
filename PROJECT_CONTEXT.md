@@ -59,7 +59,7 @@
 | 2. 复核初分组 | GPT 或摄影师 | 查看组内独立缩略图，同时按拍摄意图逐张给出[美学分和理由](docs/aesthetics.md)，按原图相对路径保存。若主体、视角、姿态或画面内容改变，且仅留一张会错过值得保留的画面，在新画面前插入空行。GPT 只在组内补切，保留已有边界和帧顺序。按修订后的清单指定区域 |
 | 3. 确定比较区域 | GPT 配合本地工具 | 根据拍摄意图分别指定整体区域和重点部位，按 `region_id` 对应各帧的相同部位，评分前为全组确定同一份 `key_weights`。需要核对位置时查看带标框的缩略图 |
 | 4. 比较与复核 | 本地工具和 GPT | 本地复用 General 蒙版检查主体相似度，必要时继续拆组。整体、重点、加权、美学与部位排名限定在最终子组内。美学绝对分在补切后保持不变。选片时加 `--previews` 为摄影师保存评分图，默认只向 GPT 返回结构化结果。有疑问时才抽查原始像素裁切 |
-| 5. 逐组导出与汇总 | 本地工具 | [逐组发布](docs/workflow.md#逐组导出和断点续跑)后可立即查看全尺寸评分图，目录名、图上组名、EXIF 与 JSON 一致。每个初始组有独立快照。`pending` 状态从快照继续发布。独立命令 `tools.finalize_groups` 仍支持整批编号 |
+| 5. 逐组导出与汇总 | 本地工具 | [逐组发布](docs/workflow.md#逐组导出和断点续跑)后可立即查看全尺寸评分图，目录名、图上组名、EXIF、XMP 与 JSON 一致。每个初始组有独立快照。`pending` 状态从快照继续发布。独立命令 `tools.finalize_groups` 仍支持整批编号 |
 | 6. 输出建议（待实现推荐清单） | GPT 和摄影师 | GPT 逐组说明推荐及理由，将推荐照片写入独立的 `selection_list.txt`，供摄影师复核。理由的存储格式未定 |
 
 缩略图用于理解场景和定位。锐度计算与细节复核使用全分辨率图像，避免缩放掩盖轻微差别。**分组清单记录要比较哪些照片，推荐清单记录比较之后建议保留哪些照片。** 从前者移除一行只影响本次选片。整个流程保留原片及其元数据。
@@ -68,7 +68,7 @@
 
 [美学评分](docs/aesthetics.md)在第一轮看全图时完成。用 `get_burst_previews --aesthetics-template` 生成评分表，GPT 将 `aesthetic_score`（0–100）和 `aesthetic_reason` 写在对应 `source` 下，未评留 `null`。整机拍摄时机身或旋翼意外出框应给低分。[直升机专篇](spec/aviation/helicopter.md)区分桨尖贴边与实际截断。首轮按缺损程度定档并在理由开头说明，局部特写按意图判断。美学分不包含锐度，不用于自动淘汰。本地工具默认读取照片根目录的 `aesthetics.json`，可用 `--aesthetics` 指定其他表。实拍第 27 组示例在 `..\archive\2026-12-30\sample_aesthetics`。
 
-[评分图](docs/sharpness.md#保存评分预览)默认保存每帧转正后的全尺寸 JPEG（质量 100，4:4:4），完整保留背景，原片不动。`score_sharpness`、`get_region_previews` 和 `finalize_groups` 均可用 `--format png` 保存无损副本。用 `--previews <新目录>` 可直接逐张对比，也可指定 ZIP。左上角显示已评张数，发生补切时改为子组序号，整体锐度、重点锐度、加权特征分各占一行，每行显示数值与独立名次。有美学记录时增加紫色第四行。美学分、名次和理由同时存入评分报告、图片清单和两种全尺寸评分图的 EXIF。分母为当前子组中该项有效的帧数。部位标签显示同类同部位排名。副本 EXIF 的 `XPComment` 优先显示美学分、名次和中文理由，`ImageDescription` 优先显示美学分和名次。本机 Windows 的 JPEG 备注优先显示 `UserComment`。其评分 JSON 在开头增加可选的可读摘要 `summary`，中文记录采用无 BOM 的 UTF-16BE 和大端 TIFF 目录，在本机 Honeyview 5.38 和 Windows 文件属性中实测 JPEG 中文显示正常。`XPComment` 仍用 UTF-16LE。`json.loads(comment[8:])` 可直接读取新记录、旧版带 BOM 的 UTF-16LE 和 ASCII 记录。新规范不追溯修改已发布批次。已有评分可用 `get_region_previews --scores` 补图。设置 `--max-side` 时改出无 EXIF 的小图，默认 JPEG 质量 90。普通缩略图不受影响。
+[评分图](docs/sharpness.md#保存评分预览)默认保存每帧转正后的全尺寸 JPEG（质量 100，4:4:4），完整保留背景，原片不动。`score_sharpness`、`get_region_previews` 和 `finalize_groups` 均可用 `--format png` 保存无损副本。用 `--previews <新目录>` 可直接逐张对比，也可指定 ZIP。左上角显示已评张数，发生补切时改为子组序号，整体锐度、重点锐度、加权特征分各占一行，每行显示数值与独立名次。有美学记录时增加紫色第四行。美学分、名次和理由同时存入评分报告、图片清单和两种全尺寸评分图的 EXIF。分母为当前子组中该项有效的帧数。部位标签显示同类同部位排名。副本的 EXIF `UserComment`（无 BOM 的 UTF-16BE）和 `XPComment`（UTF-16LE）仅保留按行排列的中文摘要，已用 DSC_5964 在本机 Honeyview 5.38 和 Windows 文件属性中核对。完整评分 JSON 内嵌在 [XMP `aic:Scores`](docs/sharpness.md#评分副本的-exif-和-xmp)，仅用 `tools.read_score_metadata` 读取 XMP。JPEG 写入要求 Pillow 11.0 或更高。原片和已发布批次不变。已有评分可用 `get_region_previews --scores` 补图。设置 `--max-side` 时改出无 EXIF 的小图，默认 JPEG 质量 90。普通缩略图不受影响。
 
 第 1、4 组各两张实拍评分图的记录在 `..\archive\2026-12-30\sample_score_photos`，共 26 个部位标签。四张 8256 × 5504 的 PNG 均已核对 EXIF 和未标注区域的原始像素。重点 Tenengrad 仍对并集内的像素等权。另算的[加权特征分](docs/sharpness.md#加权特征分与排名)按同一部位的组内最高 Tenengrad 归一化，再按拍摄意图加权。省略权重时各部位等权。缺少正权重部位的帧不参加该项排名。新版实拍评分请求和报告在 `..\archive\2026-12-30\sample_ranked`，两组分别只比较两张。
 

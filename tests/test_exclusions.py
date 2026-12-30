@@ -1,17 +1,17 @@
 """Frame-level subtraction is shared by scoring, comparisons, checks and exports."""
 
 import io
-import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from PIL import ExifTags, Image
+from PIL import Image
 
 from ai_culling.crops import get_burst_crops
 from ai_culling.region_previews import get_region_previews
 from ai_culling.regions import build_region_masks, read_region_request
+from ai_culling.score_metadata import read_score_metadata
 from ai_culling.segmentation import plan_regions, write_masks
 from ai_culling.sharpness import score_burst
 
@@ -99,11 +99,10 @@ class ExclusionTests(unittest.TestCase):
         for preview, records in get_region_previews(self.root, self.groups, 1, rows, scores=report):
             self.assertEqual([r["region_id"] for r in records], ["body", "label"])
             with Image.open(io.BytesIO(preview.data)) as photo:
-                raw = photo.getexif().get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.UserComment]
-                exif = json.loads(raw[8:])
-                self.assertEqual(exif["exclusion_ids"], ["movement"])
-                self.assertEqual(exif["empty_regions"], report["frames"][0]["empty_regions"])
-                self.assertIsNone(exif["weighted_key_score"])
+                embedded = read_score_metadata(photo)
+                self.assertEqual(embedded["exclusion_ids"], ["movement"])
+                self.assertEqual(embedded["empty_regions"], report["frames"][0]["empty_regions"])
+                self.assertIsNone(embedded["weighted_key_score"])
 
     def test_missing_key_only_on_one_frame_and_no_spurious_zero(self):
         regions = [self.body, self.eye, dict(self.cut, box=[70, 0, 120, 60])]

@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--refined-list", type=Path, help="把本次主体补切另存为新 .txt 清单")
     parser.add_argument("-o", "--output", type=Path, help="另存为新 JSON，默认向标准输出写入 JSON")
     parser.add_argument("--previews", type=Path, nargs="?", const=True, metavar="ZIP_OR_DIR",
-                        help="另存全尺寸评分图，含评分 EXIF，可指定 ZIP 或新目录")
+                        help="另存全尺寸评分图，含 EXIF 摘要和 XMP 评分，可指定 ZIP 或新目录")
     add_review_options(parser)
     args = parser.parse_args(argv)
     try:

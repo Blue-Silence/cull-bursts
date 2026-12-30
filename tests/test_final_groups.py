@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 
 from ai_culling.final_groups import finalize_groups
 from ai_culling.manifest import group_name, new_batch_id, read_batch_id, read_bursts, write_bursts
+from ai_culling.score_metadata import read_score_metadata
 from tools.burst_list import main as generate
 from tools.finalize_groups import main as finalize
 from tools.get_region_previews import main as render
@@ -98,7 +99,7 @@ class FinalGroupsTests(unittest.TestCase):
                 with Image.open(self.dest / frame["preview"]) as im:
                     self.assertEqual(im.format, "JPEG")
                     exif = im.getexif()
-                    payload = json.loads(exif.get_ifd(34665)[37510][8:])
+                    payload = read_score_metadata(im)
                     for record in (frame, row, payload):
                         self.assertEqual(record["final_group_id"], serial)
                         self.assertEqual(record["group_name"], ordered[serial - 1])

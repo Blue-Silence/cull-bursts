@@ -120,11 +120,11 @@ $photos = '..\sample'
 
 ### 汇总最终分组
 
-初分时会在清单旁保留同名的 `.batch.json`，记录 `YYMMDD` 格式的日期和三位随机数。使用独立工具时，在 GPT 复核和主体补切全部结束后，用 [tools.finalize_groups](docs/sharpness.md#最终组名) 一次汇总各组评分报告。工具按最终清单从 `0001` 开始连续编号，加 `--previews` 后，目标目录下每个有评分图的最终组各占一个子目录。目录名、照片左上角、EXIF 和评分 JSON 使用同一组名，例如 `261230-113-0003`。组内只放评分照片，清单和 JSON 文件留在目标目录顶层。
+初分时会在清单旁保留同名的 `.batch.json`，记录 `YYMMDD` 格式的日期和三位随机数。使用独立工具时，在 GPT 复核和主体补切全部结束后，用 [tools.finalize_groups](docs/sharpness.md#最终组名) 一次汇总各组评分报告。工具按最终清单从 `0001` 开始连续编号，加 `--previews` 后，目标目录下每个有评分图的最终组各占一个子目录。目录名、照片左上角、EXIF、XMP 和评分 JSON 使用同一组名，例如 `261230-113-0003`。组内只放评分照片，清单和 JSON 文件留在目标目录顶层。
 
 ### 给摄影师保存评分预览
 
-评分时加 `--previews`，每帧默认保存一张按 EXIF 转正的全尺寸 JPEG（质量 100，4:4:4）。如需无损副本，加 `--format png`。整批导出和已有评分补图也支持这个选项。左上角显示整体锐度、重点锐度、加权特征分。若照片根目录有匹配的 `aesthetics.json`，或用 `--aesthetics` 指定了评分表，再加一行紫色美学评分。每行都有独立数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。副本的 EXIF 注释优先显示美学分、组内名次和理由，后接锐度汇总和组号。Honeyview 5.38 按 `Tab` 查看 EXIF。若评论或 Windows 文件属性显示 JSON，可直接看开头的 `summary`。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
+评分时加 `--previews`，每帧默认保存一张按 EXIF 转正的全尺寸 JPEG（质量 100，4:4:4）。如需无损副本，加 `--format png`。整批导出和已有评分补图也支持这个选项。左上角显示整体锐度、重点锐度、加权特征分。若照片根目录有匹配的 `aesthetics.json`，或用 `--aesthetics` 指定了评分表，再加一行紫色美学评分。每行都有独立数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。副本的 EXIF 评论按行显示美学分、组内名次和理由、锐度汇总及组号。Honeyview 5.38 按 `Tab` 即可查看。完整评分 JSON [内嵌在 XMP](docs/sharpness.md#评分副本的-exif-和-xmp)，可用 `python -m tools.read_score_metadata <评分图路径>` 读取。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request ..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.json --previews ..\sample_score_photos\review

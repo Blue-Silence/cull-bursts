@@ -12,8 +12,10 @@ from zipfile import ZipFile
 from PIL import Image, ImageChops, ImageDraw, ImageOps, JpegImagePlugin, TiffImagePlugin, TiffTags
 
 from ai_culling.region_previews import get_region_previews, write_region_preview_zip
+from ai_culling.score_metadata import read_score_metadata
 from ai_culling.sharpness import score_burst
 from tools.get_region_previews import main as render
+from tools.read_score_metadata import main as read_scores
 from tools.score_sharpness import main as score
 
 
@@ -73,6 +75,7 @@ class ScorePreviewTests(unittest.TestCase):
                 with Image.open(io.BytesIO(z.read(frame["preview"]))) as image:
                     self.assertEqual(image.size, (750, 500))
                     self.assertFalse(image.getexif())
+                    self.assertNotIn("xmp", image.info)
                     self.assertTrue(all(abs(c - ref) < 4 for c, ref in
                                         zip(image.getpixel((707, 451)), (61, 121, 131))))
                 boxes = [r["label_box"] for r in frame["regions"]]
@@ -120,11 +123,13 @@ class ScorePreviewTests(unittest.TestCase):
                     sub.load(tiff)
                     self.assertEqual(sub.tagtype[37510], TiffTags.UNDEFINED)
                     data = exif.get_ifd(34665)[37510]
-                    self.assertEqual(data[:8], b"ASCII\0\0\0")
-                    embedded = json.loads(data[8:])
+                    embedded = read_score_metadata(image)
                     self.assertNotIn("aesthetic_score", embedded)
-                    self.assertTrue(embedded["summary"].startswith("Weighted Key "))
-                    self.assertTrue(bytes(exif[40092]).decode("utf-16le").startswith("加权特征 "))
+                    self.assertTrue(embedded["summary"].startswith("整体锐度 "))
+                    self.assertEqual(data, b"UNICODE\0" + embedded["summary"].encode("utf-16be"))
+                    self.assertEqual(bytes(exif[40092]).decode("utf-16le"), embedded["summary"] + "\0")
+                    self.assertIn(b"<aic:Scores>", image.info["xmp"])
+                    self.assertNotIn("Tenengrad", embedded["summary"])
                     self.assertEqual(embedded["key_sharpness"], frame["key_sharpness"])
                     self.assertEqual(embedded["general_sharpness"], frame["general_sharpness"])
                     for key in ("ranks", "weighted_key_score"):
@@ -148,7 +153,7 @@ class ScorePreviewTests(unittest.TestCase):
                     for saved, record in zip(embedded["region_scores"], frame["regions"], strict=True):
                         self.assertEqual(saved["region_id"], record["region_id"])
                         self.assertEqual(saved["label"], record["label"])
-                        self.assertIn(saved["region_id"], bytes(exif[40092]).decode("utf-16le"))
+                        self.assertNotIn(saved["region_id"], embedded["summary"])
                         for key, value in record["score"].items():
                             self.assertEqual(saved[key], value)
             for name in a.namelist():
@@ -165,7 +170,7 @@ class ScorePreviewTests(unittest.TestCase):
         exif[274], exif[315] = 6, "hidden author"
         exif[34665] = {37510: b"ASCII\0\0\0private note"}
         image = Image.effect_noise((1200, 2048), 40).convert("RGB")
-        image.save(src, quality=94, exif=exif, icc_profile=b"test-profile")
+        image.save(src, quality=94, exif=exif, icc_profile=b"test-profile", xmp=b"<private-note/>")
         original = src.read_bytes()
         self.request.write_text(json.dumps({"burst_id": 1, "regions": [
             {"frame_id": 3, "region_id": "body", "box": [660, 350, 1380, 910]},
@@ -189,6 +194,8 @@ class ScorePreviewTests(unittest.TestCase):
                 self.assertEqual(jpeg.size, result.size)
                 self.assertEqual(jpeg.info["icc_profile"], result.info["icc_profile"])
                 self.assertEqual(jpeg.info["exif"], result.info["exif"])
+                self.assertEqual(jpeg.info["xmp"], result.info["xmp"])
+                self.assertNotIn(b"private-note", result.info["xmp"])
             self.assertEqual(result.size, (2048, 1200))
             self.assertEqual(result.info["icc_profile"], b"test-profile")
             self.assertEqual(result.getexif()[274], 1)
@@ -201,21 +208,62 @@ class ScorePreviewTests(unittest.TestCase):
             self.assertIsNotNone(ImageChops.difference(native, result).getbbox())
         self.assertEqual(self.run_cli(score, "--previews", output)[0], 1)
 
-    def test_large_comment_keeps_jpeg_exportable_with_compact_json(self):
+    def test_xmp_reader_handles_xml_sensitive_text_and_keeps_comments_short(self):
+        reason = '左桨 <贴边> & 反光 "较轻"。\n复查 ]]> 右侧。'
         scores = score_burst(self.root, self.groups, 1, self.regions)
-        reason = "桨叶出框。" + "A" * 17500
+        scores["frames"][-1].update(aesthetic_score=77, aesthetic_reason=reason)
+        report = self.base / "review.json"
+        report.write_text(json.dumps(scores))
+        for fmt in ("jpeg", "png"):
+            folder = self.base / fmt
+            code, _, error = self.run_cli(render, "--scores", report, "-o", folder, "--format", fmt)
+            self.assertEqual(code, 0, error)
+            path = folder / ("c.jpg" if fmt == "jpeg" else "c.png")
+            with Image.open(path) as saved:
+                self.assertIn("左桨 &lt;贴边&gt; &amp;".encode(), saved.info["xmp"])
+                comment = saved.getexif().get_ifd(34665)[37510][8:].decode("utf-16be")
+                self.assertEqual(comment.splitlines()[1], " ".join(reason.split()))
+                self.assertNotIn("region_scores", comment)
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(read_scores([str(path)]), 0)
+            record = json.loads(output.getvalue())
+            self.assertEqual(record["aesthetic_reason"], reason)
+            self.assertEqual(record["summary"], comment)
+
+    def test_reader_requires_one_namespaced_xmp_record(self):
+        photo = self.base / "missing.jpg"
+        exif = Image.Exif()
+        exif[34665] = {37510: b'ASCII\0\0\0{"schema":"ai_culling_scores_v1"}'}
+        Image.new("RGB", (16, 16)).save(photo, exif=exif)
+        with redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(read_scores([str(photo)]), 1)
+        self.assertIn("XMP", error.getvalue())
+        with Image.open(photo) as saved:
+            for contents in (b"<broken", b"<Scores>{}</Scores>", b"<Scores xmlns='urn:other'/>",
+                             b"<Scores xmlns='urn:ai-culling:scores:1.0/'>bad</Scores>",
+                             b"<Scores xmlns='urn:ai-culling:scores:1.0/'>{}</Scores>",
+                             b"<r xmlns='urn:ai-culling:scores:1.0/'><Scores/><Scores/></r>"):
+                saved.info["xmp"] = contents
+                with self.subTest(xmp=contents), self.assertRaises(ValueError):
+                    read_score_metadata(saved)
+
+    def test_oversize_xmp_rejected_before_publish_and_png_recovers_details(self):
+        scores = score_burst(self.root, self.groups, 1, self.regions)
+        # Literal ampersands are escaped in XML, independently of the EXIF limit.
+        reason = "&" * 14000
         scores["frames"][-1].update(aesthetic_score=40, aesthetic_reason=reason)
         report = self.base / "large.json"
         report.write_text(json.dumps(scores))
-        code, _, error = self.run_cli(render, "--scores", report, "-o", self.out)
-        self.assertEqual(code, 0, error)
-        with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("c.jpg"))) as image:
-            exif = image.getexif()
-            raw = exif.get_ifd(34665)[37510]
-            self.assertEqual(raw[:8], b"ASCII\0\0\0")
-            self.assertNotIn("summary", json.loads(raw[8:]))
-            self.assertEqual(json.loads(raw[8:])["aesthetic_reason"], reason)
-            self.assertIn(reason, bytes(exif[40092]).decode("utf-16le"))
+        args = ("--scores", report, "-o", self.out)
+        code, _, error = self.run_cli(render, *args)
+        self.assertEqual(code, 1)
+        self.assertIn("XMP", error)
+        self.assertIn("--format png", error)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.run_cli(render, *args, "--format", "png")[0], 0)
+        with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("c.png"))) as image:
+            self.assertEqual(read_score_metadata(image)["aesthetic_reason"], reason)
+            self.assertIn(reason, bytes(image.getexif()[40092]).decode("utf-16le"))
 
     def test_oversize_jpeg_exif_rejects_partial_export_and_png_keeps_everything(self):
         scores = score_burst(self.root, self.groups, 1, self.regions)
@@ -231,11 +279,11 @@ class ScorePreviewTests(unittest.TestCase):
         self.assertEqual(self.run_cli(render, *args, "--format", "png")[0], 0)
         with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("c.png"))) as image:
             raw = image.getexif().get_ifd(34665)[37510]
-            self.assertEqual(raw[:10], b"UNICODE\0\0{")
-            payload = json.loads(raw[8:])
+            payload = read_score_metadata(image)
+            self.assertEqual(raw, b"UNICODE\0" + payload["summary"].encode("utf-16be"))
             self.assertEqual(payload["aesthetic_reason"], reason)
             self.assertTrue(bytes(image.getexif()[40092]).decode("utf-16le").startswith(
-                f"美学 80/100 #1/1 | {reason} | "))
+                f"美学 80/100 #1/1\n{reason}\n"))
 
     def test_weighted_request_and_saved_legacy_scores_agree(self):
         regions = self.regions + [

@@ -174,7 +174,7 @@ uv venv --python 3.12 --seed ..\.venv-sam31
 $sam = '..\.venv-sam31\Scripts\python.exe'
 & $sam -m pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu126
 git clone https://github.com/facebookresearch/sam3.git ..\sam3
-& $sam -m pip install -e ..\sam3 "setuptools<82" "Pillow>=10.1" "opencv-python-headless>=4.10,<4.12" einops pycocotools psutil
+& $sam -m pip install -e ..\sam3 "setuptools<82" "Pillow>=11.0" "opencv-python-headless>=4.10,<4.12" einops pycocotools psutil
 & $sam -m pip check
 ```
 

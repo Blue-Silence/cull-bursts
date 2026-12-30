@@ -10,7 +10,7 @@ GPT 负责看独立缩略图、补切、写美学分和选区。命令行只执�
 
 在仓库外用[用户级入口](../README.md#windows-全局使用)运行时，用 `& $run workflow` 代替下文的 `& $py -X utf8 -m tools.workflow`，SAM 提交用 `& $run sam workflow` 和 `--checkpoint $ctx.Checkpoint`。示例中的相对路径需换成调用目录下的实际路径或绝对路径。
 
-评分图按[原文件名](sharpness.md#保存评分预览)导出，返工沿用相同规则。帧号留在清单和 EXIF 中。校验旧任务时，对没有 `filename_mode` 的历史图片清单仍检查带帧号的文件名，避免续跑或返工时改名、重绘。
+评分图按[原文件名](sharpness.md#保存评分预览)导出，返工沿用相同规则。帧号留在清单和 XMP 中。校验旧任务时，对没有 `filename_mode` 的历史图片清单仍检查带帧号的文件名，避免续跑或返工时改名、重绘。
 
 ## 新建任务
 
@@ -63,7 +63,7 @@ Spec 由 GPT 在审片时读取，命令行不解析 Markdown。已有请求、�
 & $py -X utf8 -m tools.workflow submit $task --group 1
 ```
 
-默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，常规选片不填 `track_to`。模型只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名和 EXIF。
+默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，常规选片不填 `track_to`。模型只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名、EXIF 和 XMP。
 
 ## 逐组导出和断点续跑
 
@@ -101,7 +101,7 @@ Spec 由 GPT 在审片时读取，命令行不解析 Markdown。已有请求、�
 & $py -X utf8 -m tools.workflow publish $task --group 1
 ```
 
-`--replace` 也可直接发布。每次成功才增加版本号。原始组 `261230-113-0001` 第一次返工为 `261230-113-0001-R1`。第二次返工若仍为一组，用 `261230-113-0001-R2`，若拆成两组，用 `261230-113-0001-R2-01` 和 `261230-113-0001-R2-02`。返工不占用新的基础组号。目录、照片左上角、EXIF 和 JSON 的 `group_name` 相同。多个分段共享 `final_group_id`，用完整组名区分。`version` 和 `piece` 为零时省略对应后缀。
+`--replace` 也可直接发布。每次成功才增加版本号。原始组 `261230-113-0001` 第一次返工为 `261230-113-0001-R1`。第二次返工若仍为一组，用 `261230-113-0001-R2`，若拆成两组，用 `261230-113-0001-R2-01` 和 `261230-113-0001-R2-02`。返工不占用新的基础组号。目录、照片左上角、EXIF 摘要、XMP 和 JSON 的组名相同。多个分段共享 `final_group_id`，用完整组名区分。`version` 和 `piece` 为零时省略对应后缀。
 
 工作稿在 `work/初始组号`，`accepted_requests` 可定位上次发布的请求。使用外部文件时重新指定 `--request`。若前组返工改变了分段数量，重新提交后组前应按最新 `next --group N` 给出的 `burst_id` 和帧号准备请求，保留旧版快照。
 
@@ -114,5 +114,5 @@ Spec 由 GPT 在审片时读取，命令行不解析 Markdown。已有请求、�
 `finalize` 校验版本、原片、组名、帧序、评分及图片索引、输出文件存在性和字节数。它只写清单与完成标记，不重新分割、评分或渲染。返工后若任务回到 `ready`，再次汇总即可。汇总完成前，根目录可能仍有上次的清单，以 `status` 和各组发布快照为准。
 
 - `final_groups.json` 和 `burst_list.txt` 仅包含每个初始组的最新有效版本。统计时按清单读取，避免遍历目录重复计入旧版。旧汇总存于任务目录的 `summaries`。
-- `reviewed.txt` 为 GPT 补切后、主体补切前的清单。`scores_XXXX.json` 和 `manifest_XXXX.json` 按当前清单的 `burst_id` 编排。`snapshot_burst_id` 保留发布时的请求编号，与快照和当时的图片 EXIF 对应。
-- 评分含义和 EXIF 见[评分说明](sharpness.md)。本流程到评分图为止，尚无自动推荐清单或 Lightroom 写回。
+- `reviewed.txt` 为 GPT 补切后、主体补切前的清单。`scores_XXXX.json` 和 `manifest_XXXX.json` 按当前清单的 `burst_id` 编排。`snapshot_burst_id` 保留发布时的请求编号，与快照和当时的评分图 XMP 对应。
+- 评分含义、EXIF 摘要和 XMP 读取命令见[评分说明](sharpness.md)。本流程到评分图为止，尚无自动推荐清单或 Lightroom 写回。

@@ -14,8 +14,8 @@ from .previews import (DEFAULT_MAX_SIDE, REVIEW_QUALITY, THUMBNAIL_QUALITY,
                        Preview, encode_preview, load_preview, review_filenames)
 from .rankings import with_rankings
 from .regions import Box, Size, group_regions, prepare_regions
-from .score_exif import score_exif
 from .score_labels import draw_scores, ranked_frames
+from .score_metadata import score_metadata
 
 COLORS = {"general": "#47E5FF", "key": "#FFBD38"}
 
@@ -141,7 +141,7 @@ def _render_previews(
             oriented = size[::-1] if orientation in (5, 6, 7, 8) else size
             records, details = prepare_regions(requests, oriented)
             _draw_outlines(image, oriented, records, details)
-            exif = None
+            metadata = None
             if scores is None:
                 _plain_labels(image, records)
             else:
@@ -158,9 +158,9 @@ def _render_previews(
                 burst_size = len(groups[burst_id - 1])
                 draw_scores(image, records, ranked[index], COLORS, len(items), burst_size)
                 if max_side is None:
-                    exif = score_exif(scores, ranked[index], records, burst_size)
+                    metadata = score_metadata(scores, ranked[index], records, burst_size)
             preview = encode_preview(image, name, index, size, orientation,
-                                     score_exif=exif, preview_format=preview_format,
+                                     metadata=metadata, preview_format=preview_format,
                                      review_name=next(names) if names is not None else None)
             del image, details
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:

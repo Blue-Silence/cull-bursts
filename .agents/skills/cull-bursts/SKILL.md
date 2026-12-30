@@ -64,33 +64,34 @@ $output = 'D:\Photos\flight_review'
 
 ## 选区与权重
 
-以下仅为单帧格式示例。实际坐标、部位和权重由当前照片和拍摄意图决定。
+优先提交紧凑的 `frames` 草稿。每段逐一使用本轮 `next` 返回的完整 `source`（含相对子目录），每张只写一次。按类别和部位 ID 填写本帧预览坐标，省略没有的类别。程序按清单补齐段号、帧号和各帧预览尺寸，不补坐标。单帧示例如下，详见 `docs/workflow.md` 的「紧凑标注」。原有 `regions` 完整格式仍可单独使用。
 
 ```json
 {
-  "burst_id": 1,
-  "key_weights": {"cockpit": 3, "number": 2},
-  "regions": [
-    {"frame_id": 1, "source": "A.JPG", "region_id": "body", "region_type": "general", "preview_size": [1536, 1024], "polygon": [[210,490],[420,340],[1190,300],[980,560],[380,640]]},
-    {"frame_id": 1, "source": "A.JPG", "region_id": "cockpit", "region_type": "key", "preview_size": [1536, 1024], "box": [385,405,520,500]},
-    {"frame_id": 1, "source": "A.JPG", "region_id": "number", "region_type": "key", "preview_size": [1536, 1024], "box": [670,412,750,460]}
-  ]
+  "key_weights": {"cockpit": 3, "badge": 2},
+  "frames": {
+    "A.JPG": {
+      "general": {"body": {"polygon": [210,490,420,340,1190,300,980,560,380,640]}},
+      "key": {"cockpit": {"box": [385,405,520,500]}, "badge": {"circle": [710,435,18]}},
+      "exclude": {"blade": {"stroke": [1020,330,1160,361,14]}}
+    }
+  }
 }
 ```
 
 - 区分完整主体与实际测锐度的部位。按 Spec 在同一次标注中写 General、Key 和需要的排除区。主体补切比较扣除后的显式 General，整体锐度还会并入扣除后的 Key。美学始终看完整画面。
 - 从主体各处主动寻找值得比较的 Key，兼顾拍摄价值、细节敏感性、跨帧可比性和空间分布。不要为省事遗漏有价值的特征。相同部位跨帧复用 `region_id`，同帧 ID 唯一。按实际意图在每段评分前定一份覆盖所有 Key ID 的 `key_weights`。不可见的部位如实留缺，缺少正权重部位时加权分为空。没有合适的重点时只填 General，省略权重。
-- Direct 可用整数 `box`（左上含、右下不含）、`polygon`、多边形 `holes` 或 `union` 形状列表。结合 `docs/regions.md`，必要时查 `docs/burst-crops.md`。主体补切依赖 General，`missing_general` 表示该段跳过了这次检查。
+- 在保证选区准确和特征完整的前提下，优先用参数少的形状。General、Key、Exclude 均支持 Direct 的 `box`（左上含、右下不含）、`circle:[cx,cy,r]`、`ellipse:[cx,cy,rx,ry,顺时针度数]`（半轴）、`stroke:[x1,y1,x2,y2,总宽]`（两端各多出半宽）、`polygon:[x1,y1,x2,y2,...]`（可带 `holes`）和混合 `union`。坐标和长度用整数。多边形优先扁平写法，按需加点，不限顶点数。见 `docs/regions.md`。主体补切依赖 General，`missing_general` 表示该段跳过了这次检查。
 - 对易命名且轮廓复杂的主体，优先尝试 `"sam31":{"text":"类别词","box":[左,上,右,下]}`。文字用简短明确的类别名，粗框覆盖目标，用于裁切和选择实例。仍可单独用粗框，或用 `points` 前背景点配 `crop_box` 区分相邻目标。逐张独立指定提示，选片时必须省略 `track_to`。参见实拍请求（`examples/sam31_exclude.example.json`），按当前照片和分段清单重新定位。
-- 独立运动、刻意模糊或干扰区域可在同帧追加 `"region_type":"exclude"` 的 Direct 矩形、多边形或并集。给它独立 ID，沿用本帧坐标，不配权重。它统一从所有 General 和 Key 扣除，无需为排除再调模型。远离主体可粗画，交叠处顺着可见边缘加点，分段绕开应保留的结构。不要用零权重或 SAM 负点替代明确排除。
+- 独立运动、刻意模糊或干扰区域在本帧 `exclude` 中用 Direct 标明。给它独立 ID，沿用本帧坐标，不配权重。它统一从所有 General 和 Key 扣除，无需为排除再调模型。精度集中在与保留结构交界处。落在所有计分区之外的边界可粗画，邻近的 Key 也要保护。不要用零权重或 SAM 负点替代明确排除。
 - SAM 默认填补小孔并对较大蒙版轻微外扩。需要保留细小开孔时可在 `sam31` 内设置 `fill_hole_area: 0`，背景贴近且干扰锐度时可设置 `dilate_px: 0`。同组同部位保持一致。只在本机环境和权重可用时使用。若用户指定必须用 SAM 而运行失败，保留草稿并说明原因。其他场景可改用 Direct 并说明。不要自动下载权重。
 
 ## 单参考定位与复核
 
 - 同一主体连续可见、至少 2 帧且有稳定特征的分段，默认用 D。Agent 在看过本段所有照片后，选一张主体清晰、关键图案可见、姿态有代表性的主参考帧。条件相近时优先靠近中间，允许选任意一帧。不要固定帧号或预先按锐度排名选帧。
-- 每帧独立标注同名 General（SAM 或 Direct）及排除区。仅在主参考帧标好待定位的 Direct Key 矩形或多边形，带实际 `preview_size`。在草稿顶层加入 `"locate_keys":{"subject":"body","keys":["badge","number"],"reference_frame_id":2}`。将示例换为实际 ID 和本轮 `next` 给出的段内帧号（从 1 开始）。已手标的同帧 Key 优先。易遮挡或难以稳定对应的特征不列入 `keys`，逐帧独立判断。单张或无可靠主体轴时照常逐张标注。
+- 每帧独立标注同名 General（SAM 或 Direct）及排除区。仅在主参考帧标好待定位的 Direct Key，每个模板用单个画内形状，不能用 `union`。紧凑草稿自动补 `preview_size`。在草稿顶层加入 `"locate_keys":{"subject":"body","keys":["badge","number"],"reference_frame_id":2}`。将示例换为实际 ID 和本轮 `next` 给出的段内帧号（从 1 开始）。已手标的同帧 Key 优先。易遮挡或难以稳定对应的特征不列入 `keys`，逐帧独立判断。单张或无可靠主体轴时照常逐张标注。
 - D 先从主参考独立定位每个缺项。失败时本地只用靠近主参考一侧的相邻帧重试一次，且该帧同一特征必须直接匹配成功。Agent 无需提供相邻帧坐标。查看评分图左上角的主参考文件名，粉色框对应邻帧重试，具体来源见 `frames[].key_location.via`。按组抽查时优先检查重复图案、细小文字和重试位置。
-- `submit` 返回 `state: key_review` 时，本组尚未评分。Agent 逐项打开 `key_reviews` 中的 `review[].preview`，独立定位失败的特征。只在各自的 `review_file` 原条目里补 `box`、`polygon` 或 `union`，确实不可见才填 `"absent":true`。保持条目顺序及标识，无需让用户处理。原样重跑同一条 `submit`，保留原参数和草稿，复用蒙版及已定位特征。中途恢复时对已有草稿重新提交即可查看剩余项。详见 `docs/workflow.md` 的「单参考定位与复核」。
+- `submit` 返回 `state: key_review` 时，本组尚未评分。Agent 逐项打开 `key_reviews` 中的 `review[].preview`，独立定位失败的特征。只在各自的 `review_file` 原条目里补一个 Direct 形状或 `union`，确实不可见才填 `"absent":true`。保持条目顺序及标识，无需让用户处理。原样重跑同一条 `submit`，保留原参数和草稿，复用蒙版及已定位特征。中途恢复时对已有草稿重新提交即可查看剩余项。详见 `docs/workflow.md` 的「单参考定位与复核」。
 
 ## 提交、抽查和交付
 

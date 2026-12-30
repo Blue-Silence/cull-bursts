@@ -108,11 +108,13 @@ $photos = '..\sample'
 
 评分图左上角会注明主参考文件名。主参考帧的模板为青绿色，粉色标出邻帧重试成功的部位，重试来源也在左上角。全尺寸 EXIF、XMP 和评分 JSON 保留来源，方便复核。
 
-在[区域请求](examples/region_request.example.json)中，用 `region_type` 区分覆盖主体的 `general` 和需要重点比较的 `key`。同一帧可混用矩形和多边形。重点部位也参与整体统计，各自蒙版中的重叠像素只计一次。
+逐组审片推荐[紧凑标注](docs/workflow.md#紧凑标注)。在 `frames` 中按原片相对路径组织 `general`、`key` 和 `exclude`，各帧的序号和预览尺寸由工作流补齐。Agent 仍逐张看图独立确定位置和边界。多边形可直接写 `[x1,y1,x2,y2,x3,y3,...]`。
+
+在[区域请求](examples/region_request.example.json)中，用 `region_type` 区分覆盖主体的 `general` 和需要重点比较的 `key`。同一帧可混用矩形、多边形、[圆、旋转椭圆和圆头线段](docs/regions.md#圆旋转椭圆和圆头线段)。重点部位也参与整体统计，各自蒙版中的重叠像素只计一次。
 
 [多边形示例](examples/polygon_request.example.json)用 `polygon` 圈出机身，用 `holes` 挖去尾桨开口，用 `union` 把起落架的多个形状合成一个部位。不同部位自动取并集。旧矩形请求可直接沿用。
 
-本地模块直接读取全分辨率 JPEG 或 PNG，逐帧提供原始像素和整体、重点锐度蒙版，正常计算无需生成或传输裁切图。在同帧加入 `region_type: "exclude"` 的矩形或多边形，可以从 Direct 和 SAM 的所有计分部位统一扣除运动区域。主体补切也使用排除后的 General，美学仍看完整画面。详见[主体与锐度的范围](docs/regions.md#主体与锐度的范围)。
+本地模块直接读取全分辨率 JPEG 或 PNG，逐帧提供原始像素和整体、重点锐度蒙版，正常计算无需生成或传输裁切图。在同帧加入 `region_type: "exclude"` 的任意 Direct 形状或并集，可以从 Direct 和 SAM 的所有计分部位统一扣除运动区域。主体补切也使用排除后的 General，美学仍看完整画面。详见[主体与锐度的范围](docs/regions.md#主体与锐度的范围)。
 
 ## 第三个工具 · 本地锐度评分
 
@@ -150,7 +152,7 @@ $photos = '..\sample'
 
 ### 可选抽查 · 原始像素
 
-在[请求文件](examples/crop_request.example.json)中逐帧指定一个或多个区域。工具从全分辨率 JPEG 读取这些区域，在一张透明 PNG 中保留各部位的原始像素和相对位置。每帧一张 PNG，按组写入 ZIP。可在缩略图或原片坐标中给出矩形和多边形，也可按归一化中心和原图尺寸指定矩形。
+在[请求文件](examples/crop_request.example.json)中逐帧指定一个或多个区域。工具从全分辨率 JPEG 读取这些区域，在一张透明 PNG 中保留各部位的原始像素和相对位置。每帧一张 PNG，按组写入 ZIP。可在缩略图或原片坐标中给出各类 Direct 形状，也可按归一化中心和原图尺寸指定矩形。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.get_burst_crops ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request .\examples\crop_request.example.json -o ..\sample_crops\example.zip

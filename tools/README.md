@@ -23,7 +23,7 @@
 - [拍摄时间与分组](../ai_culling/bursts.py) 中的 `scan_photos` 只用于首次分组。`scan_jpegs` 保留为兼容入口。
 - 浏览、分析和导出应调用 [`read_bursts`](../ai_culling/manifest.py)，返回按清单顺序排列的分组，每组为相对路径字符串列表。用照片根目录解析路径，不能用清单所在目录代替。
 - [`get_burst_previews`](../ai_culling/previews.py) 按需逐张返回预览字节和元数据，可供后续接口直接使用。命令行打包调用同一实现。详见[预览说明](../docs/burst-previews.md)。
-- [`get_burst_crops`](../ai_culling/crops.py) 从转正后的原片提取矩形和多边形的并集。调用者可直接读取 PNG 字节和各区域坐标。详见[裁切说明](../docs/burst-crops.md)。
+- [`get_burst_crops`](../ai_culling/crops.py) 从转正后的原片提取矩形、多边形、圆、旋转椭圆和圆头线段的并集。调用者可直接读取 PNG 字节和各区域坐标。详见[裁切说明](../docs/burst-crops.md)。
 - [辅助分割](../docs/regions.md#可选分割)可用 `--plan` 离线检查坐标和帧号。仅实际推理时需要独立的 SAM 环境。
 - 正常分析直接调用 [`get_region_frames`](../ai_culling/regions.py)，按需用 [`get_region_previews`](../ai_culling/region_previews.py) 检查标框。详见[整体和重点区域](../docs/regions.md)。
 - [本地评分](../ai_culling/sharpness.py)提供 `score_burst`，只返回结构化结果。详见[计算和验证](../docs/sharpness.md)。

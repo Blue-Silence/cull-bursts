@@ -67,7 +67,7 @@ $req = '.\examples\polygon_request.example.json'
 
 给每张照片正常指定 General 和 Key，需要排除时在同一 `regions` 数组追加一条或多条 `"region_type": "exclude"`。每条都有本帧唯一的 `region_id`，沿用所有 Direct 形状、孔洞、`union` 和 `preview_size`。排除区不接受 `sam31` 或 `mask`，不分配权重，也不参与部位排名。
 
-[DSC_5870 完整示例](../examples/sam31_exclude.example.json)在同一帧指定 `sam31.text` 和整机粗框、主尾桨排除多边形及四处 Direct 细节。按[直升机题材](../spec/aviation/helicopter.md)逐张调整排除线。远离机身的多边形可以越过主体，靠近固定结构时增加顶点。一次请求即可完成。仅用 Direct 时也能排除。
+[DSC_5870 完整示例](../examples/sam31_exclude.example.json)在同一帧指定 `sam31.text` 和整机粗框、主尾桨排除多边形及四处 Direct 细节。按[直升机题材](../spec/aviation/helicopter.md)逐张调整排除线。只在会影响取样的交界处细画，远离全部计分区的边缘可简化。留意相邻 Key 和线段圆头。一次请求即可完成。仅用 Direct 时也能排除。
 
 设 G、K、E 分别为本帧整体、重点和排除区域各自的并集。工具先完成 SAM 填孔、外扩及原片坐标映射，再从每个部位扣除 E，最后合并有效部位。排除项的排列顺序无关。`holes` 只挖空所属多边形，其他形状可填回局部孔洞。`exclude` 同时作用于所有部位，任何 Key 或其他 General 都无法把排除的像素加回。
 
@@ -138,7 +138,7 @@ Agent 根据缩略图中的拍摄内容，逐个部位选择 Direct 或 AI-assis
 
 | 方式 | Agent 提供 | 本地处理 | 适用例子 |
 | --- | --- | --- | --- |
-| Direct | 矩形、多边形或并集 | 按原有规则生成蒙版，保留局部孔洞 | 风景、建筑局部、机身编号 |
+| Direct | 矩形、多边形、圆、旋转椭圆、圆头线段或并集 | 按原有规则生成蒙版，保留局部孔洞 | 风景、建筑局部、机身编号 |
 | AI-assisted | `sam31` 中的类别文字配粗框、单独粗框或采样点 | 从当前原片裁切并调用本地官方 SAM 3.1 | 鸟类、飞机、人物 |
 
 [实拍示例](../examples/sam31_request.example.json)选用第 4 组的 DSC_5513 和 DSC_5514。第 15、16 帧分别给直升机粗框。每个提示只使用当前照片，重新初始化推理状态，不传播上一张的蒙版。两帧的机身编号分别沿用 Direct 多边形。可先在主环境中预检，核对实际文件顺序、转正后的尺寸、原片裁切范围和模型坐标。此命令只读请求、清单和图片头。

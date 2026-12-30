@@ -10,6 +10,12 @@
 
 **本机历史资料在 `..\archive\2026-12-30`。** 其下 `sample-lists` 保存最初的 58 组清单 `burst_list.txt`、旧版全图两两比较的 152 组和 211 组清单。原 63 组清单在 `sample_adjacent.culling\burst_list.txt`。历史组号和帧号只对各自清单有效。以下 `sample_*` 实验路径均指归档中的资料。保留了 7 个任务目录、区域请求、评分数据和蒙版包。部分 SAM 实验仍使用归档中 `sample_adjacent.culling\work` 的缩略图和标注。样本和归档均在 Git 仓库外。
 
+**Windows 全局调用。** 维护源只有仓库的 `.agents\skills\cull-bursts`。在本机 PowerShell 执行 `& 'D:\AICulling\ai-culling\tools\install_cull_bursts.ps1'`，将 `%USERPROFILE%\.agents\skills\cull-bursts` 链接到源。安装脚本会检查同名冲突和目录身份。当前沙箱拒绝创建用户级目录和测试联接，尚未确认用户级安装。仓库外已验证启动器可读项目、Spec、权重和原片，两个环境均能运行帮助命令，临时目录可写。不能据此推断新会话拥有相同权限。
+
+**换机与使用。** 见 [Windows 全局使用](README.md#windows-全局使用)和[外部调用模板](examples/codex_prompts.md)。在新电脑重建仓库内 `.venv`、可选的同级 `..\.venv-sam31` 与仓库内 `models\sam3.1_multiplex.pt`，从新仓库执行安装脚本。用 `$cull-bursts` 指定照片或任务目录。入口按真实仓库路径查找依赖，按调用者工作目录解析照片路径。仓库和用户入口指向同一位置时只运行一次。
+
+**新导出的全尺寸评分图不加帧号前缀。** 同格式保留源文件名和扩展名大小写，转换格式时改扩展名。重名时优先保留原有文件名，冲突副本使用 `__2` 等后缀。按图片清单的 `source` 与 `preview` 对应。旧快照按原前缀校验，无需重绘。检查用缩略图和裁切包保留序号。
+
 ## 1. 从哪里接手
 
 仓库名为 `ai-culling`。从当前「AI选片」工作目录打开时，进入子目录 `ai-culling`。如果已经位于仓库根目录，可以直接开始。以下路径均相对仓库根目录。本地仓库根据 2026-12-30 的交接快照重建，后续以仓库内的版本为准。

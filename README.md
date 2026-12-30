@@ -12,7 +12,34 @@
 
 GPT 看过缩略图后会查阅[摄影题材 Spec](spec/README.md)，据此辅助美学评价、锐度选区和补切。用户明确的意图和偏好优先。以[直升机](spec/aviation/helicopter.md)为例，整机构图要看桨尖，常规机身锐度则避开旋转桨叶，沿机身主动寻找徽章、尾标和细字等可比特征。部位和权重随画面决定。
 
-[逐组工作流](docs/workflow.md)把初分、独立缩略图、GPT 补切与美学评分、区域标注、本地主体复核、锐度评分和全尺寸导出串在一起。每提交一个初始组就能查看其全尺寸评分照片。需要抽查时先 `submit --hold`，确认后 `publish`。返工生成带 `-R1` 等后缀的新目录，保留旧图和后续组号。`finalize` 校验并只汇总最新版本。中断后说“继续处理 `flight.culling`”即可。工具入口为 `python -m tools.workflow --help`。以下独立工具仍可单独使用。
+[逐组工作流](docs/workflow.md)把初分、独立缩略图、GPT 补切与美学评分、区域标注、本地主体复核、锐度评分和全尺寸导出串在一起。每提交一个初始组就能查看其全尺寸评分照片。评分图沿用原文件名，例如 `DSC_5513.JPG`，方便与原片匹配。转格式时改变扩展名，同一输出目录重名时仅给冲突副本加后缀，详见[命名规则](docs/sharpness.md#保存评分预览)。需要抽查时先 `submit --hold`，确认后 `publish`。返工生成带 `-R1` 等后缀的新目录，保留旧图和后续组号。`finalize` 校验并只汇总最新版本。中断后说“继续处理 `flight.culling`”即可。工具入口为 `python -m tools.workflow --help`。以下独立工具仍可单独使用。
+
+## Windows 全局使用
+
+`$cull-bursts` 可以从照片目录或其他项目调用。仅维护仓库中的 `.agents\skills\cull-bursts`。准备好下文的主环境后，在本机 PowerShell 执行一次：
+
+```powershell
+& 'D:\AICulling\ai-culling\tools\install_cull_bursts.ps1'
+```
+
+[安装脚本](tools/install_cull_bursts.ps1)在 `$env:USERPROFILE\.agents\skills\cull-bursts` 建立目录联接（Junction），再核对真实目录和项目路径。显示 `Verified` 才表示链接已验证。重复执行会复查正确的链接。遇到同名实体目录、指向其他位置的链接或检测到另一份同名定义时停止，保留现状。无需复制、上传或在每个项目重新安装。
+
+[Codex 的技能发现规则](https://developers.openai.com/codex/skills/)允许从项目和用户目录加载技能，同名条目可能同时出现。在本仓库打开时，两个入口应指向同一份文件。若选择器列出两个入口，选仓库项一次即可。若解析出的 `Repo` 不同，先核对链接和其他项目中的同名定义，避免运行错误的版本。
+
+在其他目录新开 Codex 对话，输入 `使用 $cull-bursts 处理当前目录中的连拍`。也可以先做下面的只读检查，不创建选片任务：
+
+```powershell
+$run = Join-Path $env:USERPROFILE '.agents\skills\cull-bursts\scripts\cull.ps1'
+$ctx = & $run paths
+$ctx
+& $run workflow --help
+Get-Content -Encoding UTF8 -LiteralPath (Join-Path $ctx.Spec 'README.md')
+if ($ctx.SamFilesPresent) { & $run sam workflow submit --help }
+```
+
+启动器用真实仓库位置查找 `tools`、`docs`、`spec` 和虚拟环境。工作目录保持不变，照片、清单和任务的相对路径仍以调用目录为准。链接只解决发现问题。当前会话还需能读取仓库、解释器和照片，使用 SAM 时需能读权重，保存进度和导出时需能写对应的父目录。若只打开了只读照片目录，可以把任务与输出指定到有写权限的其他位置。
+
+**迁移到另一台 Windows 电脑。** 把仓库检出到任意目录，按下文重建仓库内 `.venv`。用 SAM 时按[分割环境说明](docs/regions.md#可选分割)重建仓库旁的 `.venv-sam31`，将官方权重放入仓库的 `models\sam3.1_multiplex.pt`。在新仓库中运行 `.\tools\install_cull_bursts.ps1`，再从外部目录执行上述检查。无需迁移旧虚拟环境、目录联接、样本或归档。若在同一机器移动仓库，先核对旧链接目标，仅移除旧联接本身，保留其源目录。
 
 ## 第一个工具 · 连拍分组
 

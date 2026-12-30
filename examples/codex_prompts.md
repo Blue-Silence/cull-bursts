@@ -1,6 +1,20 @@
 # 给 Codex 的选片指令模板
 
-在 Codex 中打开 `ai-culling` 仓库，选一段复制到对话框，替换示例路径和拍摄要求后发送。`$cull-bursts` 用来指定选片流程。需要手动运行 PowerShell 命令时，另见[逐组工作流](../docs/workflow.md)。
+安装一次后，可以在任意本地项目或照片目录里调用 `$cull-bursts`。本机在 PowerShell 执行 `& 'D:\AICulling\ai-culling\tools\install_cull_bursts.ps1'`，看到 `Verified` 后在新对话中使用。未安装全局入口时可直接从 `ai-culling` 仓库调用。换机后在新仓库重建 Python 环境及所需的 SAM 环境和权重，再执行 `.\tools\install_cull_bursts.ps1`。详见[安装与迁移](../README.md#windows-全局使用)。
+
+**只检查环境，不开始选片**
+
+```text
+使用 $cull-bursts 检查当前目录的选片环境。报告实际仓库、Python、SAM 环境和权重、工作流入口、摄影 Spec 以及文件访问权限。如有重复入口，检查是否指向同一仓库。不要初始化任务、选片、推理或导出。
+```
+
+**在照片目录中直接使用**
+
+```text
+使用 $cull-bursts 为当前目录新建完整选片任务，不含子目录。逐组导出全尺寸评分图，保留原文件名。如果发生同名冲突，请列出原片和实际输出的对应关系。
+```
+
+其余场景可复制下方模板并替换路径。相对路径以当前工作目录为准。任务和输出目录需要写入权限。手工命令见[逐组工作流](../docs/workflow.md)。
 
 **第一次选片通常只需改一个照片目录。** 已有进度时，改用第 3 段，填写上次返回的 `.culling` 任务目录。试跑后也可以这样继续。
 

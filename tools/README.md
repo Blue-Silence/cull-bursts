@@ -2,13 +2,13 @@
 
 | 工具 | 输入 | 预期输出 | 状态 |
 | --- | --- | --- | --- |
-| [逐组工作流](workflow.py) | 照片和分组参数或现成清单，拍摄意图，每组的美学表和区域请求 | 任务进度、评分报告、按最终组保存的全尺寸评分照片 | [已实现](../docs/workflow.md)，配合 [cull-bursts](../.agents/skills/cull-bursts/SKILL.md) |
+| [逐组工作流](workflow.py) | 照片和分组参数或现成清单，拍摄意图，每组的美学表和区域请求 | 每个初始组即时导出全尺寸评分图，支持暂停抽查、断点续跑、版本化返工及最新清单汇总 | [已实现](../docs/workflow.md)，配合 [cull-bursts](../.agents/skills/cull-bursts/SKILL.md) |
 | [连拍分组](burst_list.py) | JPEG 或 8 位 PNG、最大相邻间隔、每组张数上限、画面相似度阈值（默认 0.80） | 可编辑的 `burst_list.txt` | 已实现生成与检查 |
 | [独立缩略图](get_burst_previews.py) | 修订后的清单、照片根目录、组号或全部组 | 每组一个 ZIP，内含独立 JPEG 和索引，可另存[美学评分表](../docs/aesthetics.md) | 已实现单组、分批和全部组 |
 | [本地区域处理](../ai_culling/regions.py) | 清单、原片和区域请求 | 内存中的原图像素及整体、重点蒙版 | 已实现 |
 | [可选的 SAM 3.1 分割](segment_regions.py) | 清单、原片、含粗框或点的请求及本地官方权重 | 可直接用于评分和抽查的蒙版 ZIP | 官方权重已实测逐张粗框和采样点分割 |
 | [锐度分析](score_sharpness.py) | 清单、原片和区域请求 | 主体子组、各项锐度、首轮美学分与组内排名 JSON，可另存补切清单 | 默认按 General 区域复核，待更多实拍盲测 |
-| [最终分组](finalize_groups.py) | 评分时的清单、各组评分报告，可选原区域请求 | 补切后的清单、连续组名、评分 JSON 和可选评分图。每个有图的最终组一个子目录 | [已实现](../docs/sharpness.md#最终组名) |
+| [独立整批编号](finalize_groups.py) | 评分时的清单、各组评分报告，可选原区域请求 | 补切后的清单、连续组名、评分 JSON 和可选评分图。每个有图的最终组一个子目录 | [已实现](../docs/sharpness.md#最终组名) |
 | 推荐导出 | 经复核的推荐 | 独立的 `selection_list.txt` | 待开发 |
 | [评分预览](score_sharpness.py) | 评分时加 `--previews`，或用 `get_region_previews --scores` 复用已有结果 | 全尺寸评分图默认 JPEG（质量 100，4:4:4），可用 `--format png` 无损保存。两种格式均含评分 EXIF。加 `--max-side` 改出无 EXIF 的缩略图 | 已实现 |
 | [标框抽查](get_region_previews.py) | 清单、照片根目录和区域请求 | 带 G、K 标记的 JPEG 预览及索引 | 按需调用 |

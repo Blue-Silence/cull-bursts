@@ -1,20 +1,20 @@
 """Resumable, one-original-burst-at-a-time culling on local photos."""
 
-import json
 import shutil
 import sys
 from collections.abc import Iterable
 from contextlib import redirect_stdout
 from fractions import Fraction
-from itertools import chain
+from itertools import accumulate, chain
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from .aesthetics import read_reviews
 from .archives import new_folder, write_image_folder
 from .bursts import scan_photos
-from .final_groups import finalize_groups, write_final_index
-from .manifest import Bursts, new_batch_id, read_batch_id, read_bursts, write_bursts
+from .final_groups import write_final_index
+from .manifest import Bursts, group_name, new_batch_id, read_batch_id, read_bursts, write_bursts
 from .previews import DEFAULT_MAX_SIDE, get_burst_previews
 from .region_previews import write_final_previews, write_region_previews
 from .regions import group_regions, read_region_request
@@ -22,16 +22,8 @@ from .segmentation import plan_regions, write_masks
 from .sharpness import score_burst
 from .similarity import DEFAULT_MIN_SIMILARITY
 from .subjects import DEFAULT_SUBJECT_SIMILARITY
-
-
-def _load(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-def _save(path: Path, data: dict) -> None:
-    with path.open("x", encoding="utf-8", newline="\n") as stream:
-        json.dump(data, stream, ensure_ascii=False, allow_nan=False, indent=2)
-        stream.write("\n")
+from .workflow_exports import (assign_names, check_owner, keep_boundaries, load as _load, publish_folders,
+                               recover, replace_json, save as _save, task_lock)
 
 
 def _stamp(root: Path, name: str) -> list[int]:
@@ -104,6 +96,8 @@ def _summary(report: dict) -> dict:
     for row in report["frames"]:
         summary = {key: row[key] for key in ("frame_id", "source", "aesthetic_score",
                                              "weighted_key_score", "ranks")}
+        summary.update({k: row[k] for k in ("group_name", "final_group_id", "final_group_size",
+                                             "version", "piece") if k in row})
         summary["subject_group"] = row.get("subject_group", 1)
         for kind in ("general", "key"):
             summary[kind + "_tenengrad"] = (row[kind + "_sharpness"] or {}).get("tenengrad")
@@ -121,8 +115,12 @@ class Workflow:
         self.groups = self.config["groups"]
         self.batch = self.config["batch_id"]
         self.progress = self.task / "progress.json"
-        self.done = _load(self.progress)["done"]
+        self.pending = self.task / "pending.json"
         self._sam31 = None
+        if (self.task / "publishing.json").exists():
+            with task_lock(self.task):
+                recover(self.task, self.output, self.config)
+        self.done = _load(self.progress)["done"]
 
     def _verify(self, names: Iterable[str]) -> None:
         for name in names:
@@ -132,25 +130,48 @@ class Workflow:
     def _reviewed(self, count: int) -> Bursts:
         return [part for entry in self.done[:count] for part in entry["parts"]]
 
+    def _revisions(self):
+        return [e["revision"] for e in self.done]
+
+    def _held(self):
+        if self.pending.exists():
+            held = _load(self.pending)
+            if held["based_on"] == self._revisions():
+                return held
+        return None
+
+    def _unchanged(self):
+        if _load(self.progress)["done"] != self.done:
+            raise ValueError("任务进度已变化，请重新运行 status 核对")
+        check_owner(self.output, self.config["task_id"])
+        if any("final" in e for e in self.done) and not self.output.exists():
+            raise FileNotFoundError("已发布任务的输出目录缺失，请检查路径")
+
     def status(self) -> dict:
-        pending = len(self.done) < len(self.groups)
-        state = "review" if pending else "ready"
+        saved = check_owner(self.output, self.config["task_id"])
+        held = self._held()
+        unpublished = next((i for i, e in enumerate(self.done, 1) if "final" not in e), None)
+        legacy = unpublished and "state" not in saved and "final_groups" in saved
+        next_group = len(self.done) + 1 if len(self.done) < len(self.groups) else None
+        state = "review" if next_group else "ready"
+        if legacy or (saved.get("state") == "complete" and saved.get("revisions") == self._revisions()):
+            state = "complete"
+        if held or (unpublished and not legacy):
+            state = "pending"
         result = {
             "task": str(self.task), "root": str(self.root), "output": str(self.output),
             "batch_id": self.batch, "intent": self.config["intent"],
             "total_groups": len(self.groups), "total_frames": sum(map(len, self.groups)),
             "done_groups": len(self.done), "reviewed_bursts": len(self._reviewed(len(self.done))),
-            "next_group": len(self.done) + 1 if pending else None,
-            "notes_count": len(self.config["notes"]),
+            "next_group": next_group, "notes_count": len(self.config["notes"]),
+            "final_groups": saved["final_groups"] if legacy else sum(len(e.get("final", [])) for e in self.done),
+            "state": state,
         }
-        if self.output.exists():
-            marker = self.output / "workflow.json"
-            saved = _load(marker) if marker.is_file() else {}
-            if saved.get("task_id") != self.config["task_id"]:
-                raise FileExistsError(f"输出路径已被其他文件或任务占用：{self.output}")
-            state = "complete"
-            result["final_groups"] = saved["final_groups"]
-        return {**result, "state": state}
+        if state == "pending":
+            result["pending_group"] = held["group"] if held else unpublished
+            if held:
+                result["prepared"] = str(self.task / "prepared" / held["revision"])
+        return result
 
     def _work(self, group: int) -> Path:
         return self.task / "work" / f"{group:04d}"
@@ -158,13 +179,11 @@ class Workflow:
     def _parts(self, group: int) -> Bursts:
         parts = read_bursts(self._work(group) / "burst_list.txt")
         _check_partition(parts, self.groups[group - 1])
-        if group < len(self.done) and len(parts) != len(self.done[group - 1]["parts"]):
-            raise ValueError("后续组已提交，不能改变此前的分段数量，否则会使后续 burst_id 错位")
         return parts
 
     def next(self, group: int | None = None) -> dict:
         result = self.status()
-        if result["state"] == "complete":
+        if result["state"] in ("pending", "complete") and group is None:
             return result
         if group is None:
             group = result["next_group"]
@@ -202,6 +221,7 @@ class Workflow:
         if group <= len(self.done):
             entry = self.done[group - 1]
             accepted = self.task / "accepted" / entry["revision"]
+            result["exported"] = entry.get("final", [])
             result["accepted"] = str(accepted)
             result["accepted_requests"] = [str(accepted / name) for name in entry["requests"]]
         plan = []
@@ -221,7 +241,7 @@ class Workflow:
 
     def _score(
         self, folder: Path, groups: Bursts, number: int, path: Path,
-        checkpoint: Path | None, check: bool,
+        checkpoint: Path | None, check: bool, cuts: set[int],
     ) -> tuple[str, dict]:
         suffix = path.suffix.lower()
         if suffix not in (".json", ".zip"):
@@ -255,6 +275,7 @@ class Workflow:
             raise ValueError(f"第 {number} 段缺少帧 {missing} 的选区，请覆盖每张照片")
         report = score_burst(self.root, groups, **request, aesthetics=folder / "aesthetics.json",
                              min_subject_similarity=self.config["min_subject_similarity"])
+        report = keep_boundaries(report, cuts)
         report["batch_id"] = self.batch
         _save(folder / f"scores_{number:04d}.json", report)
         summary = _summary(report)
@@ -267,13 +288,14 @@ class Workflow:
 
     def submit(
         self, group: int, *, requests: list[Path] | None = None, checkpoint: Path | None = None,
-        check: bool = False, replace: bool = False,
+        check: bool = False, replace: bool = False, hold: bool = False,
     ) -> dict:
         state = self.status()
-        if state["state"] == "complete":
-            raise ValueError("任务已经导出，不能修改已发布的评分")
-        valid_group = 1 <= group <= len(self.done) if replace else group == state["next_group"]
-        if not valid_group:
+        if state["state"] == "pending" and state["pending_group"] != group:
+            raise ValueError(f"请先 publish 第 {state['pending_group']} 组")
+        if state["state"] == "complete" and any("final" not in e for e in self.done):
+            self._import_legacy()
+        if not (1 <= group <= len(self.done) if replace else group == state["next_group"]):
             raise ValueError("组号与进度不符，请先运行 next，修改已提交组须明确指定 --replace")
         work = self._work(group)
         if not work.is_dir():
@@ -289,70 +311,246 @@ class Workflow:
         if len(requests) != len(parts):
             raise ValueError("每一段需要单独一份区域请求，请按 next 返回的顺序提交")
         revision = uuid4().hex
-        accepted = self.task / "accepted" / revision
+        prepared = self.task / "prepared" / revision
         files, reports = [], []
-        with new_folder(accepted) as folder:
+        prior = self._held()
+        with new_folder(prepared) as folder:
             write_bursts(folder / "burst_list.txt", groups, batch_id=self.batch)
             ratings = folder / "aesthetics.json"
             shutil.copyfile(work / ratings.name, ratings)
             if set(read_reviews(self.root, ratings)) != set(names):
                 raise ValueError("美学评分表须与本组原片路径逐一对应，未评可填 null")
+            bases = self.done[group - 1].get("bases", []) if replace else []
+            boundaries = list(accumulate(size for _, size in bases))
+            start = 0
             for number, path in zip(numbers, requests, strict=True):
-                filename, summary = self._score(folder, groups, number, path, checkpoint, check)
+                stop = start + len(groups[number - 1])
+                cuts = {pos - start for pos in boundaries if start < pos < stop}
+                filename, summary = self._score(folder, groups, number, path, checkpoint, check or hold, cuts)
+                start = stop
                 files.append(filename)
                 reports.append(summary)
             self._verify(names)
+        entry = {"group": group, "revision": revision, "parts": parts, "requests": files,
+                 "based_on": self._revisions()}
+        with task_lock(self.task):
+            self._unchanged()
+            if self._held() != prior:
+                raise ValueError("待发布版本已变化，请重新运行 status 核对")
+            replace_json(self.pending, entry)
+        if hold:
+            return {**self.status(), "reports": reports}
+        return self.publish(group, expected=revision)
 
-        # Publish the revision first. A failure before replace() leaves prior progress intact.
+    def publish(self, group: int, *, expected: str | None = None) -> dict:
+        """Publish a checked snapshot or retry a failed render, without re-scoring."""
+        with task_lock(self.task):
+            self._unchanged()
+            held = self._held()
+            if self.status().get("pending_group") != group or (expected and (
+                    not held or held["revision"] != expected)):
+                raise ValueError("待发布组号或版本与进度不符，请先运行 status")
+            if held:
+                source = self.task / "prepared" / held["revision"]
+            else:
+                # Upgrade a previously scored but unrendered workflow one burst at a time.
+                held = self.done[group - 1]
+                source = self.task / "accepted" / held["revision"]
+            return self._publish(group, held, source)
+
+    def _publish(self, group, held, source):
+        names = self.groups[group - 1]
+        self._verify(names)
+        parts = held["parts"]
+        _check_partition(parts, names)
+        groups = read_bursts(source / "burst_list.txt")
+        if groups[-len(parts):] != parts or len(held["requests"]) != len(parts):
+            raise ValueError("待发布快照与分段不一致")
+        numbers = range(len(groups) - len(parts) + 1, len(groups) + 1)
+        reports = [_load(source / f"scores_{n:04d}.json") for n in numbers]
+        for n, report in zip(numbers, reports, strict=True):
+            if report["burst_id"] != n or len(report["frames"]) != len(groups[n - 1]):
+                raise ValueError(f"第 {n} 段评分报告不完整")
+        old = self.done[group - 1] if group <= len(self.done) else None
+        previous = old if old and "final" in old else None
+        first_serial = 1 + sum(len(e["bases"]) for e in self.done[:group - 1])
+        identity, named = assign_names(groups, reports, self.batch, first_serial, previous)
+        revision = uuid4().hex
+        accepted = self.task / "accepted" / revision
+        entry = {"revision": revision, "parts": parts, "requests": held["requests"],
+                 "first_burst": numbers.start, "previous": old["revision"] if old else None,
+                 **identity}
         updated = self.done.copy()
-        entry = {"revision": revision, "parts": parts, "requests": files}
-        if replace:
-            updated[group - 1] = entry
-        else:
-            updated.append(entry)
-        temporary = self.task / f".progress-{revision}.tmp"
-        _save(temporary, {"done": updated})
-        if _load(self.progress)["done"] != self.done or self.output.exists():
-            raise ValueError("任务进度已变化，请重新运行 status 核对")
-        temporary.replace(self.progress)
+        updated[group - 1:group] = [entry]
+        summaries = []
+        self.output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=self.output.parent, prefix=".culling-") as tmp:
+            stage = Path(tmp)
+            with new_folder(accepted) as folder:
+                shutil.copytree(source, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("scores_*.json"))
+                for number, filename in zip(numbers, entry["requests"], strict=True):
+                    report = named[number]
+                    _save(folder / f"scores_{number:04d}.json", report)
+                    request = read_region_request(folder / filename)
+                    if request["burst_id"] != number:
+                        raise ValueError(f"第 {number} 段的请求编号与报告不符")
+                    count = write_final_previews(stage, self.root, groups, **request, scores=report,
+                                                 preview_format=self.config["format"])
+                    if count != len(groups[number - 1]):
+                        raise ValueError(f"第 {number} 段的评分照片不完整")
+                    manifest = f"manifest_{number:04d}.json"
+                    shutil.copyfile(stage / manifest, folder / manifest)
+                    summary = _summary(report)
+                    checks = folder / f"check_{number:04d}"
+                    if checks.exists():
+                        summary["checks"] = [str(checks.relative_to(folder) / f["preview"])
+                                             for f in _load(checks / "manifest.json")["frames"]]
+                    summaries.append(summary)
+                _save(folder / "export.json", entry)
+                self._verify(names)
+                self._validate_entry(entry, folder, stage)
+            self._unchanged()
+            publish_folders(self.task, self.output, self.config, stage, entry, updated)
         self.done = updated
         return {**self.status(), "submitted_group": group, "accepted": str(accepted),
-                "reports": reports}
+                "reports": summaries, "exported": entry["final"]}
+
+    def _validate_entry(self, entry, folder, output):
+        """Verify the named scores, manifest and actual files, without decoding any pixels."""
+        numbers = range(entry["first_burst"], entry["first_burst"] + len(entry["parts"]))
+        expected = iter((item, name) for item in entry["final"] for name in item["sources"])
+        validated = []
+        for number, part in zip(numbers, entry["parts"], strict=True):
+            report = _load(folder / f"scores_{number:04d}.json")
+            manifest = _load(folder / f"manifest_{number:04d}.json")
+            if (report["burst_id"] != number or manifest["burst_id"] != number
+                    or report["batch_id"] != self.batch or manifest["batch_id"] != self.batch
+                    or not manifest["full_resolution"] or manifest["count"] != len(part)):
+                raise ValueError(f"第 {number} 段评分或图片索引不完整")
+            for i, (name, score, frame) in enumerate(zip(part, report["frames"], manifest["frames"],
+                                                          strict=True), 1):
+                item, source = next(expected, ({}, None))
+                if (source != name or score["source"] != name or frame["source"] != name
+                        or score["frame_id"] != i or frame["index"] != i
+                        or any(score[k] != item[k] or frame[k] != item[k]
+                               for k in ("group_name", "final_group_id", "final_group_size"))):
+                    raise ValueError(f"评分图与分组不符：{name}")
+                label = group_name(self.batch, item["final_group_id"], item.get("version", 0),
+                                   item.get("piece", 0))
+                ext = "png" if self.config["format"].lower() == "png" else "jpg"
+                relative = f"{label}/{i:04d}_{Path(name).stem}.{ext}"
+                photo = output / relative
+                if (label != item["group_name"] or frame["preview"] != relative or not photo.is_file()
+                        or photo.stat().st_size != frame["bytes"] or frame["bytes"] <= 0):
+                    raise ValueError(f"评分照片缺失或不完整：{relative}")
+            validated.append((report, manifest))
+        if next(expected, None):
+            raise ValueError("最终清单与照片数量不符")
+        return validated
+
+    def _import_legacy(self):
+        """Capture old one-shot exports as version zero before the first rework."""
+        with task_lock(self.task):
+            self._unchanged()
+            index = _load(self.output / "final_groups.json")["groups"]
+            updated = []
+            start = 1
+            for old in self.done:
+                stop = start + len(old["parts"])
+                final = [g for g in index if start <= g["burst_id"] < stop]
+                revision = uuid4().hex
+                entry = {**old, "revision": revision, "previous": old["revision"],
+                         "first_burst": start, "version": 0, "final": final,
+                         "bases": [[g["final_group_id"], len(g["sources"])] for g in final]}
+                with new_folder(self.task / "accepted" / revision) as folder:
+                    shutil.copytree(self.task / "accepted" / old["revision"], folder, dirs_exist_ok=True)
+                    for n in range(start, stop):
+                        scores = f"scores_{n:04d}.json"
+                        shutil.copyfile(self.output / scores, folder / scores)
+                        path = self.output / f"manifest_{n:04d}.json"
+                        manifest = _load(path)
+                        for f in manifest["frames"]:
+                            f["bytes"] = (self.output / f["preview"]).stat().st_size
+                        _save(folder / path.name, manifest)
+                    _save(folder / "export.json", entry)
+                    self._validate_entry(entry, folder, self.output)
+                updated.append(entry)
+                start = stop
+            replace_json(self.progress, {"done": updated})
+            self.done = updated
 
     def finalize(self) -> dict:
-        state = self.status()
-        if state["state"] == "complete":
-            return state
-        if state["state"] != "ready":
-            raise ValueError(f"尚有未提交的组，请从第 {state['next_group']} 组继续")
-        self._verify(self.config["files"])
-        groups = self._reviewed(len(self.done))
-        reports, requests = [], []
-        for entry, names in zip(self.done, self.groups, strict=True):
-            _check_partition(entry["parts"], names)
-            folder = self.task / "accepted" / entry["revision"]
-            for _, filename in zip(entry["parts"], entry["requests"], strict=True):
-                number = len(reports) + 1
-                report = _load(folder / f"scores_{number:04d}.json")
-                if report["burst_id"] != number or len(report["frames"]) != len(groups[number - 1]):
-                    raise ValueError(f"第 {number} 段评分报告不完整")
-                reports.append(report)
-                requests.append(folder / filename)
-        index, named = finalize_groups(groups, reports, self.batch)
-        with new_folder(self.output) as folder:
-            write_final_index(folder, self.batch, index, named)
-            write_bursts(folder / "reviewed.txt", groups, batch_id=self.batch)
-            for number, path in enumerate(requests, 1):
-                request = read_region_request(path)
-                if request["burst_id"] != number:
-                    raise ValueError(f"第 {number} 段的请求编号与报告不符")
-                count = write_final_previews(folder, self.root, groups, **request, scores=named[number],
-                                             preview_format=self.config["format"])
-                if count != len(groups[number - 1]):
-                    raise ValueError(f"第 {number} 段的评分照片不完整")
+        with task_lock(self.task):
+            self._unchanged()
+            state = self.status()
+            if state["state"] == "pending":
+                raise ValueError(f"请先 publish 第 {state['pending_group']} 组")
+            if state["state"] == "review":
+                raise ValueError(f"尚有未提交的组，请从第 {state['next_group']} 组继续")
+            if state["state"] == "complete" and "final" not in self.done[0]:
+                return state
             self._verify(self.config["files"])
-            if _load(self.progress)["done"] != self.done:
-                raise ValueError("导出期间任务进度已变化，请重新运行 finalize")
-            _save(folder / "workflow.json", {"task_id": self.config["task_id"],
-                                              "final_groups": len(index)})
+            index, named, manifests = [], {}, {}
+            for group, (entry, names) in enumerate(zip(self.done, self.groups, strict=True), 1):
+                _check_partition(entry["parts"], names)
+                folder = self.task / "accepted" / entry["revision"]
+                if _load(folder / "export.json") != entry:
+                    raise ValueError(f"第 {group} 组的发布快照与进度不符")
+                offset = len(named) + 1 - entry["first_burst"]
+                for item in entry["final"]:
+                    index.append({**item, "initial_group": group, "revision": entry["revision"],
+                                  "snapshot_burst_id": item["burst_id"], "burst_id": item["burst_id"] + offset})
+                for report, manifest in self._validate_entry(entry, folder, self.output):
+                    # Earlier rework may change the reviewed-list positions. Preserve
+                    # the original request IDs in the snapshot and the photo EXIF.
+                    number = len(named) + 1
+                    for data in (report, manifest):
+                        data.update(snapshot_burst_id=data["burst_id"], burst_id=number)
+                    named[number], manifests[number] = report, manifest
+            if len({g["group_name"] for g in index}) != len(index):
+                raise ValueError("最终清单包含重复组名")
+            self._write_summary(index, named, manifests)
         return self.status()
+
+    def _write_summary(self, index, named, manifests):
+        """Publish only derived metadata. The immutable version directories stay untouched."""
+        marker = self.output / "workflow.json"
+        old = _load(marker)
+        with TemporaryDirectory(dir=self.output.parent, prefix=".culling-") as tmp:
+            folder = Path(tmp)
+            write_final_index(folder, self.batch, index, named)
+            write_bursts(folder / "reviewed.txt", self._reviewed(len(self.done)), batch_id=self.batch)
+            for n, data in manifests.items():
+                _save(folder / f"manifest_{n:04d}.json", data)
+            # Only replace files managed by this task. Archive the previous index,
+            # including trailing reports when a later revision has fewer parts.
+            count = old.get("reviewed_bursts", 0)
+            if not count and "final_groups" in old:  # one-shot legacy export
+                count = len(read_bursts(self.output / "reviewed.txt"))
+            managed = {"burst_list.txt", "burst_list.batch.json", "reviewed.txt",
+                       "reviewed.batch.json", "final_groups.json"} if count else set()
+            managed.update(f"{kind}_{n:04d}.json" for n in range(1, count + 1)
+                           for kind in ("scores", "manifest"))
+            current = {p.name for p in folder.iterdir()}
+            for name in current - managed:
+                if (self.output / name).exists():
+                    raise FileExistsError(f"汇总文件已被占用：{name}")
+            existing = {name for name in managed if (self.output / name).is_file()}
+            if (old.get("state") == "complete" and old.get("revisions") == self._revisions()
+                    and current == existing and all((folder / name).read_bytes() ==
+                                                    (self.output / name).read_bytes() for name in current)):
+                return
+            if existing:
+                with new_folder(self.task / "summaries" / uuid4().hex) as archive:
+                    for name in existing | {"workflow.json"}:
+                        shutil.copyfile(self.output / name, archive / name)
+            # Reserve the union before replacing any files so a failed finalize is retryable.
+            replace_json(marker, {"task_id": self.config["task_id"], "state": "partial",
+                                  "reviewed_bursts": max(count, len(named))})
+            for name in current:
+                (folder / name).replace(self.output / name)
+            for name in existing - current:
+                (self.output / name).unlink()
+            replace_json(marker, {"task_id": self.config["task_id"], "state": "complete",
+                                  "revisions": self._revisions(), "final_groups": len(index),
+                                  "reviewed_bursts": len(named)})

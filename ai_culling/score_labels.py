@@ -105,6 +105,9 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     rank_width = round(max(map(title.getlength, ranks)))
     required = round(max(map(label.getlength, labels)) + max(map(title.getlength, nums))
                      + rank_width + 4 * pad)
+    if group_name:
+        required = max(required, round(label.getlength("组名" if cn else "Group")
+                                       + title.getlength(group_name) + 3 * pad))
     width = min(w - 2 * left, max(required, unit * 17))
     extra = round(unit * 1.4) if group_name else 0
     height = round(unit * (7.15 + (len(labels) - 3) * 1.62)) + extra

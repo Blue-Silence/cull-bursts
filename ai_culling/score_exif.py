@@ -62,6 +62,9 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         payload.update(batch_id=scores["batch_id"], group_name=frame["group_name"],
                        final_group_id=frame["final_group_id"], final_group_size=frame["final_group_size"],
                        final_scored_count=frame["final_scored_count"])
+        for field in ("version", "piece"):
+            if field in frame:
+                payload[field] = frame[field]
     comment = text
     if "aesthetic_score" in frame:
         reason = frame["aesthetic_reason"]

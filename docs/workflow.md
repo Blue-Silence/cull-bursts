@@ -4,7 +4,7 @@
 
 > 用 $cull-bursts 处理指定的直升机连拍，按现有清单继续。优先看驾驶舱和机身编号，全机照要注意桨尖是否完整。按最终组导出评分照片。
 
-GPT 负责看独立缩略图、补切、写美学分和选区。命令行只执行本地处理，不调用云端 API。原片保持只读。Direct 模式使用项目现有依赖。操作结束时每个最终组在目标目录下有一个子目录，里面是含评分和排名的全分辨率照片，供摄影师复核。
+GPT 负责看独立缩略图、补切、写美学分和选区。命令行只执行本地处理，不调用云端 API。原片保持只读。Direct 模式使用项目现有依赖。每个初始组提交成功就能在目标目录下查看该组的全分辨率评分照片。处理后续组时，已发布的照片可以继续打开和比较。
 
 ## 新建任务
 
@@ -30,7 +30,7 @@ $out = '..\flight_score_photos'
 & $py -X utf8 -m tools.workflow next $task
 ```
 
-命令成功时标准输出为 JSON。`review` 代表还有未提交组，`ready` 代表可以汇总，`complete` 代表已导出。`next` 仅准备当组，可重复运行。任务中途停止后，从 `status`、`next` 恢复即可。扫描异常保存在任务 `task.json` 的 `notes` 中。
+命令成功时标准输出为 JSON。状态为 `review` 时继续审阅，`pending` 时处理待发布快照，`ready` 时所有照片已导出，`complete` 表示最新清单也已汇总。`next` 仅准备当组，可重复运行。任务中途停止后，从 `status`、`next` 恢复即可。扫描异常保存在任务 `task.json` 的 `notes` 中。
 
 | `next` 字段 | 操作 |
 | --- | --- |
@@ -44,20 +44,59 @@ $out = '..\flight_score_photos'
 例如初始第 1 组的 A、B、C 被 GPT 补切成 A 和 B、C。两份请求的 `burst_id` 分别为 1 和 2，B 在第二份请求的 `frame_id` 为 1。两份请求一起用 `--group 1` 提交。下一初始组仍用 `--group 2`，其首段 `burst_id` 为 3。即使 B、C 在本地又被主体相似度拆开，也不会改变第 3 份请求的编号。
 
 ```powershell
-& $py -X utf8 -m tools.workflow submit $task --group 1 --check
+& $py -X utf8 -m tools.workflow submit $task --group 1
 ```
 
 默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选支线)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。每张照片单独写粗框或前背景点，可逐张调整 `crop_box`。同名部位复用 `region_id`，常规选片不填 `track_to`。模型只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名和 EXIF。
 
-## 恢复、修正与导出
+## 逐组导出和断点续跑
 
-- 每组的工作稿存于 `work/初始组号`。提交会在 `accepted` 保存该次清单、请求、评分、可选蒙版及检查图。所有段成功后才更新 `progress.json`。失败时修复草稿并重试，已接受的版本仍可用。同一任务按组顺序操作，避免多个会话并发提交。
-- 导出前可用 `next 任务目录 --group N` 回看工作稿与 `accepted_requests`。修正草稿后用 `submit 任务目录 --group N --replace` 替换，旧版仍保留。使用外部请求时重新指定 `--request`。已有后续提交时不能改变该组的分段数量，以免之后的 `burst_id` 全部错位。
-- 提交与导出会校验原片大小和修改时间，原片变动时停止。不要直接改任务的快照、进度文件、派生清单或已接受的文件。任务依赖本机的原片和输出路径。
-- 全部组提交后再执行下面的命令。它只读取已接受的请求、蒙版和分数，按最终顺序编号并渲染。导出失败时保留已提交的评分，重试会重新渲染。重复执行已完成的任务直接返回完成状态，不覆盖其他目录。
+`submit` 默认完成评分后立即出图。`exported` 列出这次的最终组名和原片，`accepted` 指向含分段清单、请求、蒙版、具名评分、图片索引及 `export.json` 的版本快照。`output` 下每个最终组一个子目录，里面只放评分照片。`done_groups` 统计已提交的初始组，`final_groups` 统计当前有效的最终组。跨会话先查 `status`，再按状态继续。
+
+| 状态 | 下一步 |
+| --- | --- |
+| `review` | `next` 准备下一个初始组。已提交组无需重新处理 |
+| `pending` | 查看 `pending_group`。需要抽查的组先检查，导出失败的组先排除磁盘或路径问题，再用 `publish` 复用快照 |
+| `ready` | 本批没有待发布组。执行 `finalize` 汇总 |
+| `complete` | 打开 `final_groups.json` 查看当前结果。需要修正时仍可返工 |
+
+### 先抽查再发布
+
+首组、复杂轮廓或多主体场景建议用下面两步代替普通提交。`--hold` 自动生成检查图，先看 `prepared` 下 `reports[].checks` 指向的图片。续跑时可从 `prepared/check_XXXX/manifest.json` 查找。需要修正就修改 `work` 中的草稿，再次提交同组。检查通过后执行第二条命令，复用已保存的评分和蒙版，无需再次加载 SAM。`--check` 单独使用只附带检查图，仍会立即发布。
+
+```powershell
+& $py -X utf8 -m tools.workflow submit $task --group 1 --hold
+& $py -X utf8 -m tools.workflow publish $task --group 1
+```
+
+每次发布先在输出目录旁暂存整组照片并核对文件，再按最终组移动完整子目录。`progress.json` 原子替换成功后，整次提交才生效。进程意外退出时，再次打开任务会按 `publishing.json` 恢复，已提交的目录不会被撤回。分割或评分失败且没有待发布快照时，修正草稿后重新 `submit`。已评分但未出图的旧任务可按 `pending_group` 逐组 `publish`。旧版已完成的任务可以直接返工。
+
+提交、发布和汇总均检查原片大小及修改时间。原片发生变化、目标目录归属不符或新组名被占用时，先排查原因。不要直接编辑快照、进度或历史输出。
+
+## 返工和组号
+
+首次发布按 GPT 补切及主体补切后的顺序从 `0001` 连续编号。每个基础组号永久对应首次发布时的照片范围。用初始组号 `--group N` 修正整个初始 Burst，允许改动其内部的分段数量。若新请求跨过既有基础组边界，工具保留该边界并分别排名。其他初始组的目录、编号、照片和快照保持不变。
+
+```powershell
+& $py -X utf8 -m tools.workflow next $task --group 1
+# 修改工作稿。如有补切，重跑上面的 next 核对分段、编号和路径。
+& $py -X utf8 -m tools.workflow submit $task --group 1 --replace --hold
+# 抽查通过后发布
+& $py -X utf8 -m tools.workflow publish $task --group 1
+```
+
+`--replace` 也可直接发布。每次成功才增加版本号。原始组 `261230-113-0001` 第一次返工为 `261230-113-0001-R1`。第二次返工若仍为一组，用 `261230-113-0001-R2`，若拆成两组，用 `261230-113-0001-R2-01` 和 `261230-113-0001-R2-02`。返工不占用新的基础组号。目录、照片左上角、EXIF 和 JSON 的 `group_name` 相同。多个分段共享 `final_group_id`，用完整组名区分。`version` 和 `piece` 为零时省略对应后缀。
+
+工作稿在 `work/初始组号`，`accepted_requests` 可定位上次发布的请求。使用外部文件时重新指定 `--request`。若前组返工改变了分段数量，重新提交后组前应按最新 `next --group N` 给出的 `burst_id` 和帧号准备请求，保留旧版快照。
+
+## 汇总当前有效版本
 
 ```powershell
 & $py -X utf8 -m tools.workflow finalize $task
 ```
 
-输出中的 `reviewed.txt` 是 GPT 补切后、主体补切前的清单，和 `scores_XXXX.json`、`manifest_XXXX.json` 的 `burst_id` 对应。`burst_list.txt` 和 `final_groups.json` 是全部补切后的清单及映射。每个 `YYMMDD-随机三位-四位序号` 子目录只放该组评分照片。分数含义与 EXIF 见[评分说明](sharpness.md)。本流程到评分图为止，尚无自动推荐清单或 Lightroom 写回。
+`finalize` 校验版本、原片、组名、帧序、评分及图片索引、输出文件存在性和字节数。它只写清单与完成标记，不重新分割、评分或渲染。返工后若任务回到 `ready`，再次汇总即可。汇总完成前，根目录可能仍有上次的清单，以 `status` 和各组发布快照为准。
+
+- `final_groups.json` 和 `burst_list.txt` 仅包含每个初始组的最新有效版本。统计时按清单读取，避免遍历目录重复计入旧版。旧汇总存于任务目录的 `summaries`。
+- `reviewed.txt` 为 GPT 补切后、主体补切前的清单。`scores_XXXX.json` 和 `manifest_XXXX.json` 按当前清单的 `burst_id` 编排。`snapshot_burst_id` 保留发布时的请求编号，与快照和当时的图片 EXIF 对应。
+- 评分含义和 EXIF 见[评分说明](sharpness.md)。本流程到评分图为止，尚无自动推荐清单或 Lightroom 写回。

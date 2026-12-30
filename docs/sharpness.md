@@ -63,7 +63,9 @@ for frame in result["frames"]:
 
 ## 最终组名
 
-先保存各组评分，等 GPT 和主体相似度检查都完成，再运行一次 `tools.finalize_groups`。输入为评分时的清单、同批评分报告及需要出图的原区域请求。下例复用原始 58 组清单中两组的实拍报告。
+使用[逐组工作流](workflow.md#逐组导出和断点续跑)时，每个初始组完成补切及必要抽查后立即导出，返工以 `-R1`、`-R2-01` 等后缀保留历史。`tools.workflow finalize` 只校验和汇总最新版本。无需再执行下面的独立命令。
+
+独立使用评分工具时，先保存各组评分，等 GPT 和主体相似度检查都完成，再运行一次 `tools.finalize_groups`。输入为评分时的清单、同批评分报告及需要出图的原区域请求。下例复用原始 58 组清单中两组的实拍报告。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.finalize_groups ..\sample `

@@ -1,4 +1,4 @@
-"""Assign display names once, in the order of the fully split batch."""
+"""Assign display names in split order for a batch or one workflow submission."""
 
 import json
 from collections.abc import Iterable
@@ -41,7 +41,10 @@ def _checked_report(groups: Bursts, report: dict, batch_id: str) -> dict:
     return ranked
 
 
-def finalize_groups(groups: Bursts, reports: Iterable[dict], batch_id: str) -> tuple[list[dict], dict[int, dict]]:
+def finalize_groups(
+    groups: Bursts, reports: Iterable[dict], batch_id: str, *,
+    first_burst: int = 1, first_serial: int = 1,
+) -> tuple[list[dict], dict[int, dict]]:
     """Keep request IDs intact for re-rendering. Only final_group_id is global."""
     if not groups:
         raise ValueError("不能为一份空清单编号")
@@ -55,12 +58,12 @@ def finalize_groups(groups: Bursts, reports: Iterable[dict], batch_id: str) -> t
 
     # Unscored groups and unscored frames still occupy their positions in the list.
     parts = {i: split_burst(source, by_burst[i]) if i in by_burst else [source]
-             for i, source in enumerate(groups, 1)}
+             for i, source in enumerate(groups, 1) if i >= first_burst}
     index = []
     for number, pieces in parts.items():
         names = []
         for piece in pieces:
-            serial = len(index) + 1
+            serial = len(index) + first_serial
             identity = {"final_group_id": serial, "group_name": group_name(batch_id, serial),
                         "final_group_size": len(piece)}
             index.append({**identity, "burst_id": number, "sources": piece})

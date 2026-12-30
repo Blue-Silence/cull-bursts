@@ -189,7 +189,7 @@ def _preview_entries(
                 for key in ("general_sharpness", "key_sharpness", "weighted_key_score", "ranks"):
                     info[key] = row[key]
                 for key in ("subject_group", "subject_match", "aesthetic_score", "aesthetic_reason",
-                            "final_group_id", "group_name", "final_group_size"):
+                            "final_group_id", "group_name", "final_group_size", "version", "piece"):
                     if key in row:
                         info[key] = row[key]
             yield p.filename, p.data, info
@@ -211,13 +211,17 @@ def write_final_previews(
         serial = info["final_group_id"]
         label = info["group_name"]
         # Saved reports may retain a legacy name. Never take a free-form path from JSON.
-        if label not in (group_name(batch, serial), f"{batch}-{serial:04d}") or Path(filename).name != filename:
+        version, piece = info.get("version", 0), info.get("piece", 0)
+        expected = group_name(batch, serial, version, piece)
+        legacy = not version and label == f"{batch}-{serial:04d}"
+        if (label != expected and not legacy) or Path(filename).name != filename:
             raise ValueError("评分图组名或文件名无效")
         target = folder / label / filename
         target.parent.mkdir(exist_ok=True)
         with target.open("xb") as stream:
             stream.write(data)
         info["preview"] = target.relative_to(folder).as_posix()
+        info["bytes"] = len(data)
         frames.append(info)
     with (folder / f"manifest_{burst_id:04d}.json").open("x", encoding="utf-8", newline="\n") as stream:
         json.dump({**header, "count": len(frames), "frames": frames}, stream, ensure_ascii=False, indent=2)

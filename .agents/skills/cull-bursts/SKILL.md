@@ -20,7 +20,7 @@ $task = '..\flight.culling'
 & $py -X utf8 -m tools.workflow next $task
 ```
 
-`review` 时逐组循环，`ready` 时导出，`complete` 时核对已有结果。`notes_count` 非零时查看任务 `task.json` 中的 `notes`，关注缺失时间、同刻快门等异常。用户只要部分组时按约定范围停止并报告进度。
+`review` 时逐组循环，`pending` 时先处理 `pending_group`，`ready` 时汇总已导出的照片，`complete` 时核对已有结果。`notes_count` 非零时查看任务 `task.json` 中的 `notes`，关注缺失时间、同刻快门等异常。用户只要部分组时按约定范围停止并报告进度。
 
 ## 每组照此顺序处理
 
@@ -28,7 +28,7 @@ $task = '..\flight.culling'
 2. 同组只保留一张是否会漏掉值得单独保留的主体、视角、动作或场景？需要补切时，仅在 `list` 指向的当组 `burst_list.txt` 插入空行。随后**重跑 `next`**，按新的 `parts` 取 `burst_id` 和从 1 开始的 `frame_id`。不要重命名缩略图、合并不同初始组、移动或删帧。
 3. 先填 `aesthetics` 指向的 `aesthetics.json`。保留每行 `source`，逐张给出 `aesthetic_score`（0–100）和一句具体的 `aesthetic_reason`。同批尺度一致。结合主体完整度、姿态、留白、背景干扰和拍摄意图。例如全机照截断机身或重要桨叶要明显扣分，特写按特写意图判断。美学分独立于锐度和组内排名，不强制选出满分。已有人工判断优先保留。确实无法判断时填 `null` 并解释原因。
 4. 为每个 `part` 在返回的 `request` 路径写一份 UTF-8 区域 JSON，覆盖每一帧。使用 `next` 返回的 `source` 和 `preview_size`，以转正缩略图左上角为原点。显示工具若再次缩放，先换算回该尺寸。每帧调整位置，保持同名部位和边界口径一致。不要逐帧挑纹理最强的不同位置。
-5. 以初始组号 `group` 提交本组所有段。检查分段数、缺失值和排名，必要时抽查，然后继续 `next`。不要求用户代填 JSON 或逐组确认。
+5. 以初始组号 `group` 提交本组所有段。需要发布前抽查时加 `--hold`。核对分段数、缺失值、排名和组名，发布成功后继续 `next`。不要求用户代填 JSON 或逐组确认。
 
 ## 选区与权重
 
@@ -52,12 +52,10 @@ $task = '..\flight.culling'
 
 ## 提交、抽查和交付
 
-```powershell
-& $py -X utf8 -m tools.workflow submit $task --group 1 --check
-& $py -X utf8 -m tools.workflow next $task
-& $py -X utf8 -m tools.workflow finalize $task
-```
+- 普通组执行 `& $py -X utf8 -m tools.workflow submit $task --group 1`。把 `1` 替换为初始 `group`。默认即刻导出。核对 `exported` 和 `output` 下对应目录。用户可在余下组处理时查看照片。`--check` 只额外生成检查图，不暂停发布。
+- 首组、复杂轮廓或多主体场景，先执行 `submit $task --group 1 --hold`。当组有 `sam31` 提示时可用 `& ..\.venv-sam31\Scripts\python.exe -X utf8 -m tools.workflow submit $task --group 1 --checkpoint .\models\sam3.1_multiplex.pt --hold`。查看 `prepared` 下 `reports[].checks` 指向的缩略图。续跑可读 `prepared/check_XXXX/manifest.json`。独立分割和裁切命令用 `next` 的 `reviewed_list` 作为 `--list`。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
+- `pending` 时检查 `pending_group` 及待发布版本。抽查通过或排除导出故障后，用 `& $py -X utf8 -m tools.workflow publish $task --group 1` 发布，无需再分割和算分。若确需改选区或评分，修正工作稿后重交该组。成功发布前不跳到下一组。
+- 修正已发布组时，含任务完成后，先 `next $task --group N`，再用 `submit $task --group N --replace`，需要抽查仍加 `--hold`。补切后重跑 `next`，使用本次返回的分段编号和帧号。外部请求从 `accepted_requests` 查旧版，按需修改副本再传 `--request`。返工保留基础组号与原分界，生成 `-R1` 或 `-R2-01` 等新目录。保留历史，勿直接改快照或进度，勿重交其他组。
+- 仅当 `ready` 时运行 `& $py -X utf8 -m tools.workflow finalize $task` 校验和汇总。按最新 `final_groups.json` 中的完整 `group_name` 统计有效组和张数，避免把旧目录算进去。核对评分图和 EXIF。报告任务路径、评分目录、完成张数、有效组数和缺失项。未完成时说明下一组或待发布组及阻碍。更多边界见 `docs/workflow.md`。
 
-- 把 `1` 换成 `group`。本机当组有 `sam31` 提示时，使用 `& ..\.venv-sam31\Scripts\python.exe -X utf8 -m tools.workflow submit $task --group 1 --checkpoint .\models\sam3.1_multiplex.pt --check`。后续 `next` 和 `finalize` 仍可用主环境。`--check` 生成额外的标注缩略图，适合首组、复杂轮廓、多主体或排名反常时使用。按 `accepted` 目录和 `reports[].checks` 打开抽查。独立调用分割或裁切命令时，将 `next` 给出的 `reviewed_list` 传给 `--list`，才能对应补切后的组号。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
-- 提交失败先修当组工作稿，再提交。已提交组在导出前用 `next 任务目录 --group N` 找到草稿，修正后 `submit 任务目录 --group N --replace`。如初次通过 `--request` 传入外部文件，可从 `accepted_requests` 查到旧版快照，修正时明确传入更新后的副本。不要直接编辑 `accepted` 或进度文件。更多边界见 `docs/workflow.md`。
-- 仅当 `ready` 时运行 `finalize`。核对 `final_groups.json` 的分组、照片总数、评分图和 EXIF。报告任务路径、评分目录、完成张数、最终组数和缺失项。未完成时说明下一组及阻碍。比较时以最终组内 Tenengrad 为主，拉普拉斯方差辅助。Reblur 只作实验记录，不参与排名，也不用来打破平局。单张组的加权 100 只表示组内相对值，跨组不可比较。美学独立解释。除非用户另有要求，交给摄影师复核，不做淘汰、写回原片或 Lightroom 操作。
+比较时以最终组内 Tenengrad 为主，拉普拉斯方差辅助。Reblur 只作实验记录，不参与排名，也不用来打破平局。单张组的加权 100 只表示组内相对值，跨组不可比较。美学独立解释。除非用户另有要求，交给摄影师复核，不做淘汰、写回原片或 Lightroom 操作。

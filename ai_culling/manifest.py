@@ -24,12 +24,20 @@ def validate_batch_id(value: object) -> str:
     return value
 
 
-def group_name(batch_id: str, serial: int) -> str:
+def group_name(batch_id: str, serial: int, version: int = 0, piece: int = 0) -> str:
     """Short display names even for legacy batches. Compare the full IDs on input."""
     day, token = validate_batch_id(batch_id).split("-")
     if type(serial) is not int or serial < 1:
         raise ValueError("最终组号必须为正整数")
-    return f"{day[-6:]}-{token[-3:]}-{serial:04d}"
+    if (type(version) is not int or version < 0 or type(piece) is not int or piece < 0
+            or (piece and not version)):
+        raise ValueError("返工版本及分段号无效")
+    name = f"{day[-6:]}-{token[-3:]}-{serial:04d}"
+    if version:
+        name += f"-R{version}"
+    if piece:
+        name += f"-{piece:02d}"
+    return name
 
 
 def read_batch_id(source: Path) -> str | None:

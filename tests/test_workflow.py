@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, JpegImagePlugin
 
 from ai_culling.manifest import read_batch_id, read_bursts, write_bursts
 from ai_culling.workflow import Workflow
+from ai_culling.workflow_exports import replace_json
 from tools.workflow import main
 
 
@@ -96,6 +97,9 @@ class WorkflowTests(unittest.TestCase):
         with patch("ai_culling.sam31.Sam31", side_effect=AssertionError("Direct loaded SAM")):
             one = self.cli("submit", "--group", 1, "--check")
         self.assertEqual(one["next_group"], 2)
+        self.assertEqual(one["final_groups"], 3)
+        self.assertEqual(len(list(self.output.glob("*/*.jpg"))), 3)
+        self.assertFalse((self.output / "final_groups.json").exists())
         self.assertEqual(one["reports"][1]["subject_split"]["count"], 2)
         for part in one["reports"]:
             for name in part["checks"]:
@@ -113,13 +117,14 @@ class WorkflowTests(unittest.TestCase):
         save(plan["aesthetics"], {})
         save(plan["parts"][1]["request"], {})
         Path(plan["list"]).write_text("甲.jpg\n乙.png\n丙.jpg\n", encoding="utf-8")
-        self.cli("submit", "--replace", "--group", 1, error="分段数量")
-        with patch("ai_culling.workflow.score_burst", side_effect=AssertionError("re-scored")):
+        self.cli("submit", "--replace", "--group", 1, error="美学评分")
+        with (patch("ai_culling.workflow.score_burst", side_effect=AssertionError("re-scored")),
+              patch("ai_culling.workflow.write_final_previews", side_effect=AssertionError("rendered"))):
             result = self.cli("finalize")
+            self.assertEqual(self.cli("finalize"), result)
         self.assertEqual(result["final_groups"], 4)
-        self.assertEqual(self.cli("finalize"), result)
         self.assertEqual(self.cli("status"), result)
-        self.cli("submit", "--group", 2, "--replace", error="已发布")
+        self.assertTrue(self.cli("next", "--group", 2)["submitted"])
         self.assertEqual(read_bursts(self.output / "reviewed.txt"),
                          [self.names[:1], self.names[1:3], self.names[3:]])
         self.assertEqual(read_bursts(self.output / "burst_list.txt"), [[n] for n in self.names])
@@ -158,7 +163,7 @@ class WorkflowTests(unittest.TestCase):
         save(second, good)
         self.cli("submit", "--group", 1, error="source")
         self.assertEqual(self.cli("status")["done_groups"], 0)
-        self.assertFalse(list((self.task / "accepted").iterdir()))
+        self.assertFalse(list((self.task / "accepted").glob("*")))
         self.annotate(plan)
         self.assertEqual(self.cli("submit", "--group", 1)["state"], "ready")
 
@@ -175,18 +180,218 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(read(self.task / "progress.json"), before)
         ratings["frames"][0]["aesthetic_score"] = 34
         save(plan["aesthetics"], ratings)
-        revised = self.cli("submit", "--group", 1, "--replace")
+        with patch("ai_culling.workflow.write_final_previews", side_effect=OSError("out of space")):
+            self.cli("submit", "--group", 1, "--replace", error="out of space")
+        self.assertEqual(read(self.task / "progress.json"), before)
+        self.assertEqual(len(list(self.output.glob("*/*.png"))), 2)
+        self.assertEqual(self.cli("status")["pending_group"], 1)
+        with patch("ai_culling.workflow.score_burst", side_effect=AssertionError("re-scored")):
+            revised = self.cli("publish", "--group", 1)
         self.assertNotEqual(first["accepted"], revised["accepted"])
         self.assertTrue(Path(first["accepted"]).exists())
-        with patch("ai_culling.workflow.write_final_previews", side_effect=OSError("out of space")):
-            self.cli("finalize", error="out of space")
-        self.assertFalse(self.output.exists())
+        self.assertEqual(revised["exported"][0]["group_name"], "261230-042-0001-R1")
         self.assertEqual(self.cli("status")["state"], "ready")
         self.assertEqual(self.cli("finalize")["state"], "complete")
-        self.assertEqual(len(list(self.output.glob("*/*.png"))), 2)
+        self.assertEqual(len(list(self.output.glob("*/*.png"))), 4)
         scores = read(self.output / "scores_0001.json")
         self.assertNotIn("subject_split", scores)
         self.assertEqual(scores["frames"][0]["aesthetic_score"], 34)
+
+    def test_hold_check_then_publish_from_frozen_snapshot(self):
+        self.start([self.names[:1], self.names[1:]])
+        plan = self.cli("next")
+        self.annotate(plan)
+        held = self.cli("submit", "--group", 1, "--hold")
+        self.assertEqual(held["state"], "pending")
+        self.assertEqual(held["final_groups"], 0)
+        self.assertTrue((Path(held["prepared"]) / held["reports"][0]["checks"][0]).is_file())
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.cli("next")["pending_group"], 1)
+        self.cli("finalize", error="publish")
+        self.cli("publish", "--group", 2, error="进度")
+        save(plan["parts"][0]["request"], {})
+        with patch("ai_culling.workflow.score_burst", side_effect=AssertionError("re-scored")):
+            result = self.cli("publish", "--group", 1)
+        self.assertEqual(result["next_group"], 2)
+        self.assertEqual(result["exported"][0]["group_name"], "261230-042-0001")
+        self.cli("publish", "--group", 1, error="进度")
+
+    def test_rework_after_finalize_keeps_serials_and_indexes_only_current_photos(self):
+        self.start([self.names[:2], self.names[2:]], "--no-subject-split")
+        for i in (1, 2):
+            self.annotate(self.cli("next"))
+            self.cli("submit", "--group", i)
+        self.cli("finalize")
+        old = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.output.glob("*/*.jpg")}
+        root = "261230-042-0001"
+        other = "261230-042-0002"
+        self.cli("submit", "--group", 1, "--replace")
+        self.assertEqual(read(self.output / "workflow.json")["state"], "partial")
+        self.cli("finalize")
+        plan = self.cli("next", "--group", 1)
+        Path(plan["list"]).write_text("甲.jpg\n\n乙.png\n", encoding="utf-8")
+        self.annotate(self.cli("next", "--group", 1))
+        revised = self.cli("submit", "--replace", "--group", 1)
+        pieces = [root + "-R2-01", root + "-R2-02"]
+        self.assertEqual([g["group_name"] for g in revised["exported"]], pieces)
+        for i, name in enumerate(pieces, 1):
+            [path] = (self.output / name).glob("*.jpg")
+            with Image.open(path) as image:
+                exif = image.getexif()
+                self.assertIn(name, exif[270])
+                data = json.loads(exif.get_ifd(34665)[37510][8:])
+                self.assertEqual((data["group_name"], data["version"], data["piece"]), (name, 2, i))
+            manifest = read(Path(revised["accepted"]) / f"manifest_{i:04d}.json")
+            self.assertEqual(manifest["frames"][0]["group_name"], name)
+        self.assertEqual(self.cli("finalize")["final_groups"], 3)
+        active = read(self.output / "final_groups.json")["groups"]
+        self.assertEqual([g["group_name"] for g in active], pieces + [other])
+        self.assertEqual([n for g in active for n in g["sources"]], self.names)
+        self.assertEqual((active[-1]["burst_id"], active[-1]["snapshot_burst_id"]), (3, 2))
+        self.assertEqual(read(self.output / "scores_0003.json")["frames"][0]["group_name"], other)
+        Path(plan["list"]).write_text("甲.jpg\n乙.png\n", encoding="utf-8")
+        self.annotate(self.cli("next", "--group", 1))
+        self.cli("submit", "--replace", "--group", 1)
+        self.assertEqual(self.cli("finalize")["final_groups"], 2)
+        self.assertFalse((self.output / "manifest_0003.json").exists())
+        self.assertTrue(list((self.task / "summaries").glob("*/manifest_0003.json")))
+        for name in [root, root + "-R1", *pieces, root + "-R3", other]:
+            self.assertTrue((self.output / name).is_dir())
+        for path, info in old.items():
+            self.assertEqual((path.stat().st_mtime_ns, path.read_bytes()), info)
+
+    def test_preserve_original_boundaries_even_when_rework_removes_a_cut(self):
+        self.start([self.names[:3], self.names[3:]], "--no-subject-split")
+        path = Path(self.cli("next")["list"])
+        path.write_text("甲.jpg\n\n乙.png\n丙.jpg", encoding="utf-8")
+        self.annotate(self.cli("next"))
+        self.cli("submit", "--group", 1)
+        path.write_text("甲.jpg\n乙.png\n\n丙.jpg", encoding="utf-8")
+        self.annotate(self.cli("next", "--group", 1))
+        held = self.cli("submit", "--replace", "--group", 1, "--hold")
+        revised = self.cli("publish", "--group", 1)
+        self.assertEqual(held["reports"][0]["subject_split"], revised["reports"][0]["subject_split"])
+        self.assertEqual(held["reports"][0]["frames"][0]["ranks"],
+                         revised["reports"][0]["frames"][0]["ranks"])
+        self.assertEqual([g["group_name"] for g in revised["exported"]],
+                         ["261230-042-0001-R1", "261230-042-0002-R1-01", "261230-042-0002-R1-02"])
+        self.assertEqual(revised["reports"][0]["frames"][0]["ranks"]["aesthetic_score"]["count"], 1)
+        self.annotate(self.cli("next"))
+        self.assertEqual(self.cli("submit", "--group", 2)["exported"][0]["group_name"], "261230-042-0003")
+        self.assertEqual(self.cli("finalize")["final_groups"], 4)
+
+    def test_crash_after_folder_moves_recovers_whole_group_without_skipping_numbers(self):
+        self.start([self.names[:1], self.names[1:3]], "--no-subject-split")
+        self.annotate(self.cli("next"))
+        self.cli("submit", "--group", 1)
+        Path(self.cli("next")["list"]).write_text("乙.png\n\n丙.jpg", encoding="utf-8")
+        self.annotate(self.cli("next"))
+
+        def interrupted(path, data):
+            if path.name == "progress.json":
+                raise OSError("interrupted")
+            replace_json(path, data)
+
+        with (patch("ai_culling.workflow_exports.replace_json", side_effect=interrupted),
+              patch("ai_culling.workflow_exports.recover")):
+            self.cli("submit", "--group", 2, error="interrupted")
+        self.assertTrue((self.task / "publishing.json").exists())
+        self.assertEqual(self.cli("status")["pending_group"], 2)
+        self.assertEqual([p.name for p in self.output.iterdir() if p.is_dir()], ["261230-042-0001"])
+        conflict = self.output / "261230-042-0003"
+        conflict.mkdir()
+        sentinel = conflict / "existing"
+        sentinel.write_bytes(b"keep")
+        self.cli("publish", "--group", 2, error="占用")
+        self.assertEqual(sentinel.read_bytes(), b"keep")
+        self.assertFalse((self.output / "261230-042-0002").exists())
+        conflict.rename(self.base / "existing")
+        self.assertEqual(self.cli("publish", "--group", 2)["final_groups"], 3)
+        self.assertEqual(self.cli("finalize")["state"], "complete")
+
+    def test_finalize_validates_files_and_repairs_only_its_own_summary(self):
+        self.start([self.names[:1]])
+        self.annotate(self.cli("next"))
+        self.cli("submit", "--group", 1)
+        [photo] = self.output.glob("*/*.jpg")
+        expected = photo.read_bytes()
+        photo.write_bytes(expected[:-1])
+        self.cli("finalize", error="不完整")
+        photo.write_bytes(expected)
+        summary = self.output / "final_groups.json"
+        summary.write_bytes(b"unrelated")
+        self.cli("finalize", error="占用")
+        self.assertEqual(summary.read_bytes(), b"unrelated")
+        summary.rename(self.base / "unrelated")
+        self.cli("finalize")
+        summary.write_bytes(b"corrupt")
+        (self.output / "manifest_0001.json").unlink()
+        self.cli("finalize")
+        self.assertEqual(read(summary)["groups"][0]["sources"], self.names[:1])
+        self.assertEqual(read(self.output / "manifest_0001.json")["count"], 1)
+
+    def test_recover_after_commit_does_not_roll_back_or_rerender(self):
+        self.start([self.names[:1]])
+        self.annotate(self.cli("next"))
+        original = Path.unlink
+
+        def fail_cleanup(path, *args, **kwargs):
+            if path == self.task / "publishing.json":
+                raise PermissionError("busy")
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", fail_cleanup):
+            self.assertEqual(self.cli("submit", "--group", 1)["state"], "ready")
+        self.assertTrue((self.task / "publishing.json").exists())
+        with patch("ai_culling.workflow.write_final_previews", side_effect=AssertionError("rendered")):
+            self.assertEqual(self.cli("status")["state"], "ready")
+            self.assertFalse((self.task / "publishing.json").exists())
+            self.assertEqual(self.cli("finalize")["state"], "complete")
+        self.assertEqual(len(list(self.output.glob("*/*.jpg"))), 1)
+
+    def test_upgrade_legacy_scored_then_completed_task(self):
+        self.start([self.names[:1]])
+        self.annotate(self.cli("next"))
+        held = self.cli("submit", "--group", 1, "--hold")
+        entry = read(self.task / "pending.json")
+        legacy = {k: entry[k] for k in ("revision", "parts", "requests")}
+        accepted = self.task / "accepted" / entry["revision"]
+        accepted.parent.mkdir()
+        Path(held["prepared"]).rename(accepted)
+        (self.task / "pending.json").unlink()
+        save(self.task / "progress.json", {"done": [legacy]})
+        self.assertEqual(self.cli("status")["pending_group"], 1)
+        with patch("ai_culling.workflow.score_burst", side_effect=AssertionError("re-scored")):
+            self.cli("publish", "--group", 1)
+            self.cli("finalize")
+        [photo] = self.output.glob("*/*.jpg")
+        original = photo.read_bytes()
+        save(self.task / "progress.json", {"done": [legacy]})
+        marker = self.output / "workflow.json"
+        save(marker, {"task_id": read(marker)["task_id"], "final_groups": 1})
+        self.assertEqual(self.cli("status")["state"], "complete")
+        revised = self.cli("submit", "--group", 1, "--replace")
+        self.assertEqual(revised["state"], "ready")
+        self.assertEqual(revised["exported"][0]["group_name"], "261230-042-0001-R1")
+        self.assertEqual(self.cli("finalize")["final_groups"], 1)
+        self.assertEqual(photo.read_bytes(), original)
+
+    def test_partial_summary_retry_keeps_publish_history_and_skips_render(self):
+        self.start([self.names[:1]])
+        self.annotate(self.cli("next"))
+        self.cli("submit", "--group", 1)
+
+        def fail_completion(path, data):
+            if data.get("state") == "complete":
+                raise OSError("write failure")
+            replace_json(path, data)
+
+        with patch("ai_culling.workflow.replace_json", side_effect=fail_completion):
+            self.cli("finalize", error="write failure")
+        self.assertEqual(self.cli("status")["state"], "ready")
+        with patch("ai_culling.workflow.write_final_previews", side_effect=AssertionError("rendered")):
+            self.assertEqual(self.cli("finalize")["state"], "complete")
+        self.assertEqual(len(list(self.output.glob("*/*.jpg"))), 1)
 
     def test_independent_prompts_reuse_weights_but_never_propagate(self):
         self.start([self.names[:2], self.names[2:]])
@@ -276,5 +481,6 @@ class WorkflowTests(unittest.TestCase):
         self.cli("submit", "--group", 1)
         (self.root / "甲.jpg").write_bytes(b"changed")
         self.cli("finalize", error="变化")
-        self.assertFalse(self.output.exists())
+        self.assertEqual(len(list(self.output.glob("*/*.jpg"))), 1)
+        self.assertFalse((self.output / "final_groups.json").exists())
         self.assertEqual(self.cli("status")["state"], "ready")

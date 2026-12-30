@@ -5,7 +5,7 @@ from pathlib import Path, PureWindowsPath
 Bursts = list[list[str]]
 
 
-def _relative_jpeg(line: str) -> str:
+def relative_jpeg(line: str) -> str:
     path = PureWindowsPath(line)
     if (
         path.anchor
@@ -32,7 +32,7 @@ def read_bursts(source: Path) -> Bursts:
                     current = []
                 continue
             try:
-                current.append(_relative_jpeg(line.rstrip("\n")))
+                current.append(relative_jpeg(line.rstrip("\n")))
             except ValueError as error:
                 raise ValueError(f"{source} 第 {number} 行：{error}") from error
     if current:
@@ -46,6 +46,6 @@ def write_bursts(destination: Path, groups: Bursts) -> None:
         raise ValueError("请使用 .txt 文件保存清单")
     if not groups or not all(groups):
         raise ValueError("不能写入空清单或空组")
-    blocks = ["\n".join(_relative_jpeg(name) for name in group) for group in groups]
+    blocks = ["\n".join(relative_jpeg(name) for name in group) for group in groups]
     with destination.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write("\n\n".join(blocks) + "\n")

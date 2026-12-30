@@ -6,6 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .aesthetics import attach_reviews, read_reviews
 from .manifest import Bursts
 from .rankings import with_rankings
 from .regions import Box, RegionFrame, get_region_frames
@@ -124,10 +125,12 @@ def _score_frame(frame: RegionFrame) -> dict:
 def score_burst(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict], *, key_weights: dict | None = None,
     min_subject_similarity: float | None = DEFAULT_SUBJECT_SIMILARITY,
+    aesthetics: Path | None = None,
 ) -> dict:
     """Read each frame once, then normalize and rank only within its final group."""
     if min_subject_similarity is not None and not 0 <= min_subject_similarity <= 1:
         raise ValueError("主体相似度阈值必须在 0 到 1 之间")
+    reviews = read_reviews(root, aesthetics)
     frames = get_region_frames(root, groups, burst_id, regions, padding=PADDING, key_weights=key_weights)
     rows, views = [], []
     for frame in frames:
@@ -143,4 +146,5 @@ def score_burst(
     }
     if min_subject_similarity is not None:
         report["subject_split"] = split_subjects(rows, views, min_subject_similarity)
+    report = attach_reviews(report, reviews, explicit=aesthetics is not None)
     return with_rankings(report, key_weights)

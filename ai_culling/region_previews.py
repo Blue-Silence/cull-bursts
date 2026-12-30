@@ -183,7 +183,7 @@ def write_region_previews(
                 row = scores["frames"][i]
                 for key in ("general_sharpness", "key_sharpness", "weighted_key_score", "ranks"):
                     info[key] = row[key]
-                for key in ("subject_group", "subject_match"):
+                for key in ("subject_group", "subject_match", "aesthetic_score", "aesthetic_reason"):
                     if key in row:
                         info[key] = row[key]
             yield p.filename, p.data, info

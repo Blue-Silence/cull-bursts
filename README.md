@@ -36,6 +36,8 @@ $photos = '..\sample'
 
 工具按当前清单的顺序读取指定组。ZIP 中每张照片都是一幅独立的 JPEG，长边默认 1536 像素。文件名以组内序号开头，画面没有叠字。`manifest.json` 记录原片相对路径、组内序号、原图和预览尺寸以及 EXIF 方向。
 
+首轮看图时可加 `--aesthetics-template` 生成美学评分表。GPT 根据完整构图、主体姿态和拍摄意图逐张填写 0–100 的分数及一句理由，按原片相对路径保存。详见[首轮美学评分](docs/aesthetics.md)。
+
 在仓库根目录运行。下面三条命令可以分别使用。
 
 ```powershell
@@ -75,7 +77,7 @@ $photos = '..\sample'
 
 ### 给摄影师保存评分预览
 
-评分时加 `--previews`，每帧保存一张按 EXIF 转正的全尺寸无损 PNG。左上角分三行显示整体锐度、重点锐度、加权特征分，每行都有自己的数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。分数和名次也写进副本的 EXIF。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
+评分时加 `--previews`，每帧保存一张按 EXIF 转正的全尺寸无损 PNG。左上角显示整体锐度、重点锐度、加权特征分。若照片根目录有匹配的 `aesthetics.json`，或用 `--aesthetics` 指定了评分表，再加一行紫色美学评分。每行都有独立数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。分数、名次及美学理由也写进副本的 EXIF。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_5513_5514.json --previews ..\sample_score_photos\review

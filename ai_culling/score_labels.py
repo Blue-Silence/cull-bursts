@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .aesthetics import score_text
 from .rankings import competition_ranks, rank_text
 from .regions import Box, Size
 
@@ -88,12 +89,17 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     values = [frame[k]["tenengrad"] if frame[k] is not None else None for k in metrics[:2]]
     values.append(frame["weighted_key_score"])
     nums = [f"{v:.2f}" if v is not None else "--" for v in values]
+    if "aesthetic_score" in frame:
+        labels += ("美学评分" if cn else "Aesthetic",)
+        accents += ("#D4AEFF",)
+        metrics += ("aesthetic_score",)
+        nums.append(score_text(frame["aesthetic_score"]))
     ranks = [rank_text(frame["ranks"][key]) for key in metrics]
     rank_width = round(max(map(title.getlength, ranks)))
     required = round(max(map(label.getlength, labels)) + max(map(title.getlength, nums))
                      + rank_width + 4 * pad)
     width = min(w - 2 * left, max(required, unit * 17))
-    height = round(unit * 7.15)
+    height = round(unit * (7.15 + (len(labels) - 3) * 1.62))
     if width < required or height + left > h:
         return None
     if name_font.getlength(name) + label.getlength(scope) + 3 * pad > width:

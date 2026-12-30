@@ -3,6 +3,8 @@
 from itertools import groupby
 from math import fsum, isfinite
 
+from .aesthetics import validate_review
+
 
 def rank_text(rank: dict | None) -> str:
     return f"#{rank['rank']}/{rank['count']}" if rank is not None else "--"
@@ -39,6 +41,11 @@ def normalized_weights(weights: dict | None, names: set[str]) -> dict[str, float
 def with_rankings(scores: dict, key_weights: dict | None = None) -> dict:
     """Also works on saved measurement-only reports, without reading any pixels."""
     frames = [dict(frame) for frame in scores["frames"]]
+    if any("aesthetic_score" in row for row in frames):
+        for row in frames:
+            row.setdefault("aesthetic_score", None)
+            row.setdefault("aesthetic_reason", "")
+            validate_review(row)
     features = [
         {r["region_id"]: r["tenengrad"] for r in frame["region_scores"] if r["region_type"] == "key"}
         for frame in frames
@@ -77,9 +84,12 @@ def _rank_group(frames, features, active, weights) -> dict:
         frame["weighted_key_score"] = value
         frame["ranks"] = {}
 
-    for metric in ("general_sharpness", "key_sharpness", "weighted_key_score"):
+    metrics = ["general_sharpness", "key_sharpness", "weighted_key_score"]
+    if "aesthetic_score" in frames[0]:
+        metrics.append("aesthetic_score")
+    for metric in metrics:
         values = [f[metric] for f in frames]
-        if metric != "weighted_key_score":
+        if metric in ("general_sharpness", "key_sharpness"):
             values = [v["tenengrad"] if v is not None else None for v in values]
         for frame, rank in zip(frames, competition_ranks(values), strict=True):
             frame["ranks"][metric] = rank

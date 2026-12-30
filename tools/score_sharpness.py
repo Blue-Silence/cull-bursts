@@ -17,6 +17,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("root", type=Path, help="照片根目录")
     parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON 或本地蒙版 ZIP")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")
+    parser.add_argument("--aesthetics", type=Path, help="首轮美学评分 JSON，默认读取照片根目录的 aesthetics.json（如有）")
     split = parser.add_mutually_exclusive_group()
     split.add_argument("--min-subject-similarity", type=float, default=DEFAULT_SUBJECT_SIMILARITY,
                        help="主体相似度须高于该值（0 到 1，默认 %(default).2f）")
@@ -53,7 +54,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("请用 --previews 指定新的 .zip 文件或无扩展名的新目录")
             if args.max_side is not None and args.max_side <= 0:
                 raise ValueError("--max-side 必须为正整数")
-        result = score_burst(root, groups, **request, min_subject_similarity=args.min_subject_similarity)
+        result = score_burst(root, groups, **request, min_subject_similarity=args.min_subject_similarity,
+                             aesthetics=args.aesthetics)
         split_info = result.get("subject_split", {})
         if split_info.get("missing_general"):
             missing = "、".join(map(str, split_info["missing_general"]))

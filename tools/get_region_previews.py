@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from ai_culling.aesthetics import attach_reviews, read_reviews
 from ai_culling.manifest import read_bursts
 from ai_culling.region_previews import write_region_previews
 from ai_culling.regions import read_region_request
@@ -15,10 +16,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("root", type=Path, help="照片根目录")
     parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON 或本地蒙版 ZIP")
     parser.add_argument("--scores", type=Path, help="同一请求已保存的评分 JSON，直接标注分数和部位排名")
+    parser.add_argument("--aesthetics", type=Path, help="补图时用首轮美学评分 JSON 更新匹配的照片")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")
     parser.add_argument("--max-side", type=int, help="指定后输出 JPEG 缩略图。默认标框图 1536，评分图全尺寸 PNG")
     parser.add_argument("-o", "--output", type=Path, help="新 ZIP 文件，带评分时也可指定无扩展名的新目录")
     args = parser.parse_args(argv)
+    if args.aesthetics and not args.scores:
+        parser.error("--aesthetics 须与 --scores 配合使用")
     if args.max_side is not None and args.max_side <= 0:
         parser.error("--max-side 必须为正整数")
     try:
@@ -33,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
             scores = json.loads(args.scores.read_text(encoding="utf-8-sig"))
             if not isinstance(scores, dict) or scores.get("method") != "masked_sharpness_v1":
                 raise ValueError("--scores 需要本项目的锐度评分 JSON")
+            if args.aesthetics or not any("aesthetic_score" in row for row in scores["frames"]):
+                scores = attach_reviews(scores, read_reviews(root, args.aesthetics),
+                                        explicit=args.aesthetics is not None)
         suffix = "score_previews" if scores is not None else "region_previews"
         default = root.parent / f"{root.name}_{suffix}" / f"burst_{burst_id:04d}.zip"
         output = args.output or default

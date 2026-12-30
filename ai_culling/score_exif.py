@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import ExifTags, TiffImagePlugin, TiffTags
 
+from .aesthetics import score_text
 from .rankings import rank_text
 
 
@@ -27,6 +28,8 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
     ]
     if "subject_group_count" in frame:
         summary.insert(0, f"Group {frame['subject_group']}/{frame['subject_group_count']}")
+    if "aesthetic_score" in frame:
+        summary.append(f"Aesthetic {score_text(frame['aesthetic_score'])} {rank_text(ranks['aesthetic_score'])}")
     regions = []
     for record in records:
         name, label = record["region_id"], record["label"]
@@ -53,6 +56,12 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         "key_outside_general_pixels": frame["key_outside_general_pixels"],
         "region_scores": regions,
     }
+    comment = text
+    if "aesthetic_score" in frame:
+        reason = frame["aesthetic_reason"]
+        payload.update(aesthetic_score=frame["aesthetic_score"], aesthetic_reason=reason)
+        if reason:
+            comment += " | 美学理由 " + " ".join(reason.split())
     if "subject_group" in frame:
         group = scores["subject_groups"][frame["subject_group"] - 1]
         payload.update(subject_group=group["id"], subject_group_size=len(group["frame_ids"]),
@@ -63,7 +72,7 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
     exif[ExifTags.Base.Orientation] = 1
     exif[ExifTags.Base.Software] = "AI Culling"
     exif[ExifTags.Base.ImageDescription] = text.encode("ascii", "backslashreplace").decode("ascii")
-    exif[ExifTags.Base.XPComment] = (text + "\0").encode("utf-16le")
+    exif[ExifTags.Base.XPComment] = (comment + "\0").encode("utf-16le")
     # Pillow otherwise infers BYTE for this bytes value. EXIF requires UNDEFINED.
     sub = TiffImagePlugin.ImageFileDirectory_v2(group=ExifTags.IFD.Exif)
     sub.tagtype[ExifTags.Base.UserComment] = TiffTags.UNDEFINED

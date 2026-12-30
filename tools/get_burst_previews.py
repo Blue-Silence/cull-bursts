@@ -7,6 +7,7 @@ from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
 
+from ai_culling.aesthetics import DEFAULT_FILE, write_template
 from ai_culling.manifest import Bursts, read_bursts
 from ai_culling.previews import DEFAULT_MAX_SIDE, write_preview_zip
 
@@ -31,6 +32,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--start", type=_positive, help="从组内第几张开始，默认 1")
     parser.add_argument("--count", type=_positive, help="最多取几张，默认取到组末")
+    parser.add_argument("--aesthetics-template", type=Path, nargs="?", const=True, metavar="JSON",
+                        help="另存本次缩略图的美学评分表，默认在照片根目录新建 aesthetics.json")
     parser.add_argument("-o", "--output", type=Path, help="单组指定新 ZIP 文件，全部组指定新目录")
     return parser
 
@@ -68,6 +71,12 @@ def main(argv: list[str] | None = None) -> int:
         groups = read_bursts(args.source or root / "burst_list.txt")
         if not groups:
             raise ValueError("清单中没有照片")
+        template = args.aesthetics_template
+        if template is True:
+            template = root / DEFAULT_FILE
+        if template is not None:
+            if template.suffix.lower() != ".json" or template.exists() or template == args.output:
+                raise ValueError("请用 --aesthetics-template 指定新的 .json 文件")
         default = root.parent / f"{root.name}_previews"
         if args.all:
             folder = args.output or default
@@ -84,6 +93,11 @@ def main(argv: list[str] | None = None) -> int:
                 max_side=args.max_side, start=start, count=args.count,
             )
             print(f"已生成 {output}，第 {args.burst_id} 组第 {start}–{start + count - 1} 张")
+        if template is not None:
+            names = ((name for group in groups for name in group) if args.all else
+                     groups[args.burst_id - 1][start - 1:start - 1 + count])
+            write_template(template, names)
+            print(f"已生成美学评分表 {template}")
         return 0
     except (OSError, ValueError) as error:
         print(f"错误：{error}", file=sys.stderr)

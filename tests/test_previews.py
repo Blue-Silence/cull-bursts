@@ -4,10 +4,12 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from PIL import Image
 
+from ai_culling.archives import new_folder
 from ai_culling.manifest import read_bursts
 from ai_culling.previews import get_burst_previews, write_preview_zip
 from tools.get_burst_previews import main
@@ -30,6 +32,46 @@ def make_photo(path, size=(90, 60), color="orange", orientation=1):
 
 
 class PreviewTests(unittest.TestCase):
+    def test_windows_folder_lock_retries_publication_without_rerendering(self):
+        with TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "review"
+            rename = Path.rename
+            calls = []
+
+            def locked_once(folder, target):
+                calls.append(folder)
+                self.assertFalse(dest.exists())
+                if len(calls) == 1:
+                    error = PermissionError("locked")
+                    error.winerror = 5
+                    raise error
+                return rename(folder, target)
+
+            with patch.object(Path, "rename", locked_once):
+                with new_folder(dest) as folder:
+                    (folder / "group").mkdir()
+                    (folder / "group" / "a.jpg").write_bytes(b"complete")
+            self.assertEqual(len(set(calls)), 2)
+            self.assertEqual((dest / "group" / "a.jpg").read_bytes(), b"complete")
+            self.assertEqual(list(dest.parent.iterdir()), [dest])
+
+    def test_windows_publication_never_replaces_competing_destination(self):
+        with TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "review"
+
+            def occupied(*args):
+                dest.mkdir()
+                (dest / "user.txt").write_bytes(b"keep")
+                error = PermissionError("locked")
+                error.winerror = 32
+                raise error
+
+            with patch.object(Path, "rename", occupied), self.assertRaises(PermissionError):
+                with new_folder(dest) as folder:
+                    (folder / "data").write_bytes(b"new")
+            self.assertEqual((dest / "user.txt").read_bytes(), b"keep")
+            self.assertFalse((dest / "data").exists())
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

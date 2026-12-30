@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from shutil import copyfileobj
+from shutil import copyfileobj, copytree
 from tempfile import SpooledTemporaryFile, TemporaryDirectory
 from zipfile import ZIP_STORED, ZipFile
 
@@ -57,7 +57,18 @@ def new_folder(destination: Path) -> Iterator[Path]:
         yield folder
         if destination.exists():
             raise FileExistsError(f"{destination} 已存在，请指定新目录")
-        folder.rename(destination)
+        try:
+            folder.rename(destination)
+        except PermissionError as error:
+            # Windows can deny renaming a populated tree even while every
+            # file is readable. Retry with a fresh tree, still publishing
+            # atomically and never writing into an existing destination.
+            if getattr(error, "winerror", None) not in (5, 32) or destination.exists():
+                raise
+            retry = copytree(folder, Path(tmp) / "retry")
+            if destination.exists():
+                raise FileExistsError(f"{destination} 已存在，请指定新目录")
+            retry.rename(destination)
 
 
 def write_image_folder(

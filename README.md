@@ -15,16 +15,16 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-本地实拍样本放在仓库旁的 `sample` 目录。使用其他照片时修改 `$photos`。快门间隔与张数上限必填。这里用相邻快门最多相隔 0.5 秒、每组最多 20 张示范。每张新照片与组内每一张的相似度均须高于 0.90。可用 `--min-similarity 0.85` 放宽要求，或用 `--no-similarity` 只按时间和张数分组。
+本地实拍样本放在仓库旁的 `sample` 目录。使用其他照片时修改 `$photos`。快门间隔与张数上限必填。这里用相邻快门最多相隔 0.5 秒、每组最多 20 张示范。初分组要求每张新照片与组内每一张的相似度均高于 0.80。可用 `--min-similarity 0.90` 收紧要求，或用 `--no-similarity` 只按时间和张数分组。
 
 ```powershell
 $photos = '..\sample'
 .\.venv\Scripts\python.exe -m tools.burst_list generate $photos --max-interval 0.5 --max-frames 20
 ```
 
-样本目录中已保留旧清单。想核对新的 211 组时，使用 `python -m tools.burst_list check ..\sample --list ..\sample\burst_list_similarity_090.txt`。旧清单的部位标注依赖原组号和帧号，切换清单时需重新对应。
+样本目录中已保留旧清单。核对当前默认设置生成的 152 个初分组时，使用 `.\.venv\Scripts\python.exe -m tools.burst_list check ..\sample --list ..\sample\burst_list_similarity_080.txt`。旧清单的部位标注依赖原组号和帧号，切换清单时需重新对应。
 
-打开照片目录里的 `burst_list.txt`。如果连拍中途换了主体，在新主体第一张之前插入空行。删除空行可合并两组，删除照片行可将该帧排除在本轮选片之外。保存清单后用下面的命令核对结果。
+初分后，GPT 查看组内独立缩略图，在值得分别保留的主体、角度或动作变化处补切，只在清单中插入空行。摄影师仍可手工删除空行合并两组，或删除照片行排除该帧。保存清单后用下面的命令核对结果。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.burst_list check $photos

@@ -44,8 +44,8 @@ class SimilarityTests(unittest.TestCase):
         files = [self.save(f"{i}.jpg", f"{i:02}", scene(offset=i * 3)) for i in range(4)]
         a, b, c, d = map(blurred_thumbnail, files)
         for left, right in [(a, b), (b, c), (c, d)]:
-            self.assertGreater(composition_similarity(left, right), .90)
-        self.assertLess(composition_similarity(a, c), .90)
+            self.assertGreater(composition_similarity(left, right), .80)
+        self.assertLess(composition_similarity(a, c), .80)
         with patch("ai_culling.similarity.blurred_thumbnail", wraps=blurred_thumbnail) as load:
             code, _, err = run_cli(*self.args, "--max-frames", 3)
         self.assertEqual((code, err), (0, ""))
@@ -57,19 +57,30 @@ class SimilarityTests(unittest.TestCase):
             self.assertEqual(run_cli("check", self.root)[0], 0)
         self.assertEqual(read_bursts(off), [[f"{i}.jpg" for i in range(4)]])
 
+    def test_default_keeps_subtle_change_for_review_and_stricter_opt_in_splits(self):
+        a = self.save("a.jpg", "00", scene())
+        b = self.save("b.jpg", "01", scene(5))
+        similarity = composition_similarity(blurred_thumbnail(a), blurred_thumbnail(b))
+        self.assertTrue(.80 < similarity < .90)
+        self.assertEqual(run_cli(*self.args)[0], 0)
+        self.assertEqual(read_bursts(self.output), [[a.name, b.name]])
+        strict = self.root / "strict.txt"
+        self.assertEqual(run_cli(*self.args, "--min-similarity", ".90", "-o", strict)[0], 0)
+        self.assertEqual(read_bursts(strict), [[a.name], [b.name]])
+
     def test_compare_middle_frame_too_and_reject_exact_threshold(self):
         for i in range(4):
             self.save(f"{i}.jpg", f"{i:02}", Image.new("L", (96, 64), 20 * i))
 
         def score(a, b):
             # Only the second frame conflicts with the fourth.
-            return .90 if (round(a[0, 0]), round(b[0, 0])) == (20, 60) else .96
+            return .80 if (round(a[0, 0]), round(b[0, 0])) == (20, 60) else .96
 
         with patch("ai_culling.similarity.composition_similarity", side_effect=score):
             self.assertEqual(run_cli(*self.args)[0], 0)
             self.assertEqual(read_bursts(self.output), [["0.jpg", "1.jpg", "2.jpg"], ["3.jpg"]])
             relaxed = self.root / "relaxed.txt"
-            self.assertEqual(run_cli(*self.args, "--min-similarity", ".89", "-o", relaxed)[0], 0)
+            self.assertEqual(run_cli(*self.args, "--min-similarity", ".79", "-o", relaxed)[0], 0)
             self.assertEqual(len(read_bursts(relaxed)), 1)
 
     def test_exif_orientation_defocus_and_small_motion(self):

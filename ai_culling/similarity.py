@@ -10,7 +10,8 @@ from PIL import Image, ImageOps
 
 from .manifest import Bursts
 
-DEFAULT_MIN_SIMILARITY = 0.90
+# Leave subtle pose changes for review of the individual previews.
+DEFAULT_MIN_SIMILARITY = 0.80
 SIZE = (96, 64)
 
 

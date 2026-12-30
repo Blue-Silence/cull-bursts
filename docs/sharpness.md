@@ -134,7 +134,9 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 | EXIF `ImageDescription` | ASCII 评分、名次及部位明细 |
 | XMP `aic:Scores` | UTF-8 XML 内的完整 `ai_culling_scores_v1` JSON，包含摘要、保留原有换行的评语、帧号、文件名、组名、版本、权重、原始指标、各部位原片坐标与排名等 |
 
-XMP 命名空间为 `urn:ai-culling:scores:1.0/`。JPEG 使用独立的 APP1 段，PNG 使用 `XML:com.adobe.xmp` 文本块。数据随图片一起复制，无需额外的 `.xmp` 文件。仅写入评分副本，方向为 1，保留可用的 ICC 色彩配置，不转存原片的 GPS、备注或 XMP。若 EXIF 或 XMP 超过 JPEG 单段容量，改用 `--format png` 保留完整记录。
+全尺寸评分副本沿用原片可读取的 EXIF 拍摄数据，包括相机、镜头、拍摄时间及亚秒、快门、光圈、ISO、焦距、作者和版权。GPS、序列号和厂商 MakerNote 也可能随图保留，分享前请检查隐私。MakerNote 按原字节复制，依赖原文件绝对偏移的私有格式不保证能被厂商软件完整解析。像素已转正，方向写为 1，更新图像宽高。表中三个 EXIF 文本字段由评分内容替换，不复制旧缩略图、图像数据偏移或原片 XMP。原片不变，缩略图和裁切包继续不带拍摄 EXIF。
+
+XMP 命名空间为 `urn:ai-culling:scores:1.0/`。JPEG 使用独立的 APP1 段，PNG 使用 `XML:com.adobe.xmp` 文本块。数据随图片一起复制，无需额外的 `.xmp` 文件。保留可用的 ICC 色彩配置。若 EXIF 或 XMP 超过 JPEG 单段容量，改用 `--format png` 保留完整记录。
 
 用以下命令从单张评分图读取完整 JSON。读取器只识别 XMP 中的 `aic:Scores`。缩略图、只有 EXIF 的图片、被其他软件清除 XMP 的副本均无法提供完整记录。
 

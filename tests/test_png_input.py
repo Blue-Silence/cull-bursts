@@ -77,6 +77,10 @@ class PngInputTests(unittest.TestCase):
             with Image.open(io.BytesIO(review.data)) as image:
                 self.assertEqual((image.format, image.size), (fmt, self.pixels.size))
                 self.assertEqual(image.info["icc_profile"], b"png-profile")
+                self.assertEqual(image.getexif()[274], 1)
+                capture = image.getexif().get_ifd(34665)
+                self.assertEqual((capture[36867], capture[37521]), (CLOCK, "05"))
+                self.assertEqual((capture[40962], capture[40963]), image.size)
                 payload = read_score_metadata(image)
                 self.assertEqual(payload["source"], self.png.name)
                 if fmt == "JPEG":

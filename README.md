@@ -124,6 +124,8 @@ $photos = '..\sample'
 
 ### 给摄影师保存评分预览
 
+全尺寸 JPEG 和 PNG 评分副本保留相机、镜头、曝光、焦距和拍摄时间等[原片 EXIF](docs/sharpness.md#评分副本的-exif-和-xmp)。原有位置和设备序列号也可能随图保留，分享时请留意。缩略图和裁切图继续不带拍摄 EXIF。
+
 评分时加 `--previews`，每帧默认保存一张按 EXIF 转正的全尺寸 JPEG（质量 100，4:4:4）。如需无损副本，加 `--format png`。整批导出和已有评分补图也支持这个选项。左上角显示整体锐度、重点锐度、加权特征分。若照片根目录有匹配的 `aesthetics.json`，或用 `--aesthetics` 指定了评分表，再加一行紫色美学评分。每行都有独立数值和名次。图上保留完整背景、选区轮廓、各部位 Tenengrad 及同部位排名。副本的 EXIF 评论按行显示美学分、组内名次和理由、锐度汇总及组号。Honeyview 5.38 按 `Tab` 即可查看。完整评分 JSON [内嵌在 XMP](docs/sharpness.md#评分副本的-exif-和-xmp)，可用 `python -m tools.read_score_metadata <评分图路径>` 读取。可指定新目录直接看图，或指定 ZIP 打包。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
 
 ```powershell

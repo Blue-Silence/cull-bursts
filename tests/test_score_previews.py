@@ -167,8 +167,16 @@ class ScorePreviewTests(unittest.TestCase):
     def test_optional_png_preserves_pixels_and_default_jpeg_has_same_profile_and_exif(self):
         src = self.root / "c.jpg"
         exif = Image.Exif()
-        exif[274], exif[315] = 6, "hidden author"
-        exif[34665] = {37510: b"ASCII\0\0\0private note"}
+        exif[274], exif[315] = 6, "test author"
+        exif[271], exif[272], exif[305] = "Test", "Camera", "Original editor"
+        exif[270] = "old caption"
+        exif[34853] = {1: "N", 2: tuple(TiffImagePlugin.IFDRational(v, 1) for v in (30, 15, 0))}
+        exif[34665] = {
+            37510: b"ASCII\0\0\0private note", 36867: "2026:12:29 13:14:15", 37521: "125",
+            33434: TiffImagePlugin.IFDRational(1, 1000), 33437: TiffImagePlugin.IFDRational(63, 10),
+            34855: 400, 37386: TiffImagePlugin.IFDRational(330, 1), 42036: "Test lens",
+            37500: b"maker-data", 40962: 1200, 40963: 2048, 40965: {1: "R98", 2: b"0100"},
+        }
         image = Image.effect_noise((1200, 2048), 40).convert("RGB")
         image.save(src, quality=94, exif=exif, icc_profile=b"test-profile", xmp=b"<private-note/>")
         original = src.read_bytes()
@@ -199,7 +207,16 @@ class ScorePreviewTests(unittest.TestCase):
             self.assertEqual(result.size, (2048, 1200))
             self.assertEqual(result.info["icc_profile"], b"test-profile")
             self.assertEqual(result.getexif()[274], 1)
-            self.assertNotIn(315, result.getexif())
+            restored = result.getexif()
+            for tag in (271, 272, 305, 315):
+                self.assertEqual(restored[tag], exif[tag])
+            self.assertEqual(restored.get_ifd(34853), source.getexif().get_ifd(34853))
+            capture = restored.get_ifd(34665)
+            for tag in (36867, 37521, 33434, 33437, 34855, 37386, 42036, 37500):
+                self.assertEqual(capture[tag], exif[34665][tag])
+            self.assertEqual((capture[40962], capture[40963]), result.size)
+            self.assertEqual(restored.get_ifd(40965), {1: "R98", 2: b"0100"})
+            self.assertNotIn(b"old caption", result.info["exif"])
             self.assertNotIn(b"private note", result.info["exif"])
             self.assertIn("Key --", result.getexif()[270])
             # Text, leaders and contours lie outside these test patches.

@@ -60,26 +60,71 @@ def read_score_metadata(image: Image.Image) -> dict:
     return data
 
 
-def _exif(summary: str, description: str) -> bytes:
-    exif = TiffImagePlugin.ImageFileDirectory_v2(prefix=_TIFF_ORDER)
+def _camera_ifds(raw: bytes, size: tuple[int, int]):
+    """Re-encode typed fields in MM order. Never reuse TIFF offsets or old previews."""
+    base, ifd = ExifTags.Base, ExifTags.IFD
+    raw = raw.removeprefix(b"Exif\0\0")
+    stream = io.BytesIO(raw)
+
+    def directory(group, offset, excluded):
+        dest = TiffImagePlugin.ImageFileDirectory_v2(prefix=_TIFF_ORDER, group=group)
+        if offset:
+            src = TiffImagePlugin.ImageFileDirectory_v2(ifh=raw[:8], group=group)
+            stream.seek(offset)
+            src.load(stream)
+            for tag in src:
+                if tag not in excluded:
+                    dest.tagtype[tag] = src.tagtype[tag]
+                    dest[tag] = src[tag]
+        return dest
+
+    # Structural TIFF tags point at the old raster, thumbnail or separate metadata.
+    storage = {273, 279, 288, 289, 324, 325, 330, 513, 514, 700, 33723, 34377, 34675}
+    first = TiffImagePlugin.ImageFileDirectory_v2(ifh=raw[:8]).next if raw else 0
+    exif = directory(None, first, storage | {base.ImageDescription, base.XPComment, base.UserComment})
+    sub = directory(ifd.Exif, exif.get(ifd.Exif), {base.UserComment})
+    gps = directory(ifd.GPSInfo, exif.get(ifd.GPSInfo), set())
+    interop = directory(ifd.Interop, sub.get(ifd.Interop), set())
+    for tag, dimension in zip((base.ImageWidth, base.ImageLength), size):
+        if tag in exif:
+            exif[tag] = dimension
+    sub[base.ExifImageWidth], sub[base.ExifImageHeight] = size
+    return exif, sub, gps, interop
+
+
+def _exif(summary: str, description: str, image: Image.Image) -> bytes:
+    exif, sub, gps, interop = _camera_ifds(image.info.get("source_exif", b""), image.size)
     exif[ExifTags.Base.Orientation] = 1
-    exif[ExifTags.Base.Software] = "AI Culling"
+    exif.setdefault(ExifTags.Base.Software, "AI Culling")
     exif[ExifTags.Base.ImageDescription] = description.encode("ascii", "backslashreplace").decode("ascii")
     exif[ExifTags.Base.XPComment] = (summary + "\0").encode("utf-16le")
-    sub = TiffImagePlugin.ImageFileDirectory_v2(prefix=_TIFF_ORDER, group=ExifTags.IFD.Exif)
     sub.tagtype[ExifTags.Base.UserComment] = TiffTags.UNDEFINED
     sub[ExifTags.Base.UserComment] = b"UNICODE\0" + summary.encode("utf-16be")
-    # Reserve the fixed-width offset before measuring IFD0 and its auxiliary data.
-    exif[ExifTags.IFD.Exif] = 0
-    exif[ExifTags.IFD.Exif] = 8 + len(exif.tobytes(8))
+    # Reserve fixed-width pointers before calculating offsets, including nested IFDs.
+    links = [(exif, ExifTags.IFD.Exif, sub), (exif, ExifTags.IFD.GPSInfo, gps),
+             (sub, ExifTags.IFD.Interop, interop)]
+    for parent, tag, child in links:
+        if child:
+            parent.tagtype[tag] = TiffTags.LONG
+            parent[tag] = 0
+        elif tag in parent:
+            del parent[tag]
+    offset = 8 + len(exif.tobytes(8))
+    for parent, tag, child in links:
+        if child:
+            parent[tag] = offset
+            offset += len(child.tobytes(offset))
     stream = io.BytesIO()
     exif.save(stream)
-    sub.save(stream)
+    for _, _, child in links:
+        if child:
+            child.save(stream)
     return stream.getvalue()
 
 
-def score_metadata(scores: dict, frame: dict, records: list[dict], burst_size: int) -> ScoreMetadata:
-    """Create new metadata, without inheriting camera orientation, GPS or private notes."""
+def score_metadata(scores: dict, frame: dict, records: list[dict], burst_size: int,
+                   image: Image.Image) -> ScoreMetadata:
+    """Keep capture data alongside fresh review comments and the score packet."""
     general, key = frame["general_sharpness"], frame["key_sharpness"]
 
     def value(score: dict | None) -> str:
@@ -157,4 +202,4 @@ def score_metadata(scores: dict, frame: dict, records: list[dict], burst_size: i
         payload.update(subject_group=group["id"], subject_group_size=len(group["frame_ids"]),
                        subject_group_count=len(scores["subject_groups"]), key_maxima=group["key_maxima"],
                        subject_match=frame.get("subject_match"), subject_split=scores["subject_split"])
-    return ScoreMetadata(_exif(summary, " | ".join(description + details)), _xmp(payload))
+    return ScoreMetadata(_exif(summary, " | ".join(description + details), image), _xmp(payload))

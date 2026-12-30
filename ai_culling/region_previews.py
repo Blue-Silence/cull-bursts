@@ -158,7 +158,7 @@ def _render_previews(
                 burst_size = len(groups[burst_id - 1])
                 draw_scores(image, records, ranked[index], COLORS, len(items), burst_size)
                 if max_side is None:
-                    metadata = score_metadata(scores, ranked[index], records, burst_size)
+                    metadata = score_metadata(scores, ranked[index], records, burst_size, image)
             preview = encode_preview(image, name, index, size, orientation,
                                      metadata=metadata, preview_format=preview_format,
                                      review_name=next(names) if names is not None else None)

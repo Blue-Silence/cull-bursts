@@ -102,14 +102,18 @@ def load_preview(root: Path, name: str, max_side: int | None) -> tuple[Image.Ima
         original_size = image.size
         orientation = image.getexif().get(274, 1)
         profile = image.info.get("icc_profile") if image.mode in ("RGB", "RGBA") else None
+        source_exif = image.info.get("exif") if max_side is None else None
         # Let the JPEG decoder downsample before rotating to limit peak memory.
         if max_side is not None:
             image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS, reducing_gap=1.0)
         upright = ImageOps.exif_transpose(image)
         if upright.mode != "RGB":
             upright = upright.convert("RGB")
-        # Keep color management, but don't forward EXIF, XMP, GPS or comments.
+        # Carry the original TIFF only to the full-size review metadata builder.
+        # The raster is already upright. Do not reapply the input orientation.
         upright.info.clear()
+        if source_exif:
+            upright.info["source_exif"] = source_exif
         if profile:
             upright.info["icc_profile"] = profile
         return upright, original_size, orientation

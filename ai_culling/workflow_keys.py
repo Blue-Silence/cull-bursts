@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from .archives import new_folder, new_zip
 from .key_locator import locate_keys, validate_rule
-from .regions import group_regions, read_region_request, raster_regions
+from .regions import TEMPLATE_KEYS, group_regions, read_region_request, raster_regions
 from .workflow_exports import load, save
 
 
@@ -76,7 +76,7 @@ def _corrections(rows, answers):
             continue
         if set(shape) == {"absent"} and shape["absent"] is True:
             continue
-        if not shape.keys() <= {"box", "polygon", "holes", "union"}:
+        if not shape.keys() <= TEMPLATE_KEYS | {"holes", "union"}:
             raise ValueError("复核仅接受 Direct 选区或 absent 为 true")
         item = dict(fields, region_type="key", **shape)
         records, _ = raster_regions([item], tuple(fields["preview_size"]))

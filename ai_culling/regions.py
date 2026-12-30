@@ -10,6 +10,7 @@ from zipfile import BadZipFile, ZipFile
 
 from PIL import Image, ImageOps
 
+from .curves import CURVES, raster_curve
 from .manifest import Bursts
 from .photos import open_photo
 from .polygons import raster_polygon
@@ -17,7 +18,8 @@ from .rankings import normalized_weights
 
 Box = tuple[int, int, int, int]
 Size = tuple[int, int]
-SHAPE_KEYS = {"center", "size", "box", "polygon", "holes"}
+TEMPLATE_KEYS = {"box", "polygon"} | CURVES
+SHAPE_KEYS = {"center", "size", "holes"} | TEMPLATE_KEYS
 GEOMETRY_KEYS = SHAPE_KEYS | {"preview_size", "union"}
 REGION_TYPES = ("general", "key", "exclude")
 
@@ -219,7 +221,7 @@ def _rectangle(region: dict, size: Size, preview: Size | None) -> Box:
         return left, top, right, bottom
 
     if preview is not None:
-        raise ValueError("preview_size 只能与 box 或 polygon 一起指定")
+        raise ValueError("center 和 size 使用原片尺寸，不能与 preview_size 一起指定")
     center = region.get("center")
     if not (
         isinstance(center, list) and len(center) == 2
@@ -235,6 +237,12 @@ def _rectangle(region: dict, size: Size, preview: Size | None) -> Box:
 
 
 def _shape(shape: dict, size: Size, preview: Size | None) -> tuple[Box, bool, Image.Image | None]:
+    curves = shape.keys() & CURVES
+    if curves:
+        if len(shape.keys() & SHAPE_KEYS) != 1:
+            raise ValueError("圆、椭圆或线段不能和其他形状参数同时指定，请用 union")
+        kind = curves.pop()
+        return raster_curve(kind, shape[kind], size, preview or size)
     if "polygon" in shape:
         if shape.keys() & {"center", "size", "box"}:
             raise ValueError("polygon 不能与矩形参数同时使用")
@@ -282,7 +290,7 @@ def _geometry(region: dict, size: Size) -> tuple[Box, bool, Image.Image | None]:
     if region.keys() & SHAPE_KEYS or not isinstance(parts, list) or not parts:
         raise ValueError("union 应单独指定为非空形状列表")
     if any(not isinstance(p, dict) or p.keys() - SHAPE_KEYS for p in parts):
-        raise ValueError("union 内只接受矩形或多边形，preview_size 在外层指定")
+        raise ValueError("union 内只接受单个 Direct 形状，preview_size 在外层指定")
     draws = [_shape(p, size, preview) for p in parts]
     box = _bounds([b for b, _, _ in draws])
     mask = Image.new("L", (box[2] - box[0], box[3] - box[1]))

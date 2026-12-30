@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .regions import raster_regions
+from .regions import TEMPLATE_KEYS, raster_regions
 from .workflow_exports import load
 
 
@@ -63,8 +63,8 @@ def _rotation(degrees):
 
 def _anchor(item, size):
     if (item.get("region_type") != "key" or item.get("preview_size") != size
-            or not ("box" in item or "polygon" in item)):
-        raise ValueError("主参考特征须为带 preview_size 的 Direct Key 矩形或多边形")
+            or not item.keys() & TEMPLATE_KEYS):
+        raise ValueError("主参考特征须为带 preview_size 的单个 Direct Key 形状")
     records, _ = raster_regions([item], tuple(size))
     x, y, r, b = records[0]["source_box"]
     if records[0]["clipped"] or min(r-x, b-y) < 7:
@@ -135,12 +135,23 @@ def _locate(images, poses, frames, base, anchor, j, i):
     else:
         transform = _rotation(angle)
 
-        def ring(points):
+        def transform_points(points):
             return np.rint((np.asarray(points) - origin) @ transform.T + found).astype(int).tolist()
 
-        shape = {"polygon": ring(base["polygon"])}
-        if "holes" in base:
-            shape["holes"] = [ring(hole) for hole in base["holes"]]
+        if "polygon" in base:
+            shape = {"polygon": transform_points(base["polygon"])}
+            if "holes" in base:
+                shape["holes"] = [transform_points(hole) for hole in base["holes"]]
+        elif "stroke" in base:
+            v = base["stroke"]
+            p, q = transform_points([v[:2], v[2:4]])
+            shape = {"stroke": [*p, *q, v[4]]}
+        elif "ellipse" in base:
+            v = base["ellipse"]
+            shape = {"ellipse": [*transform_points(v[:2]), *v[2:4], (v[4] % 180 + angle) % 180]}
+        else:
+            v = base["circle"]
+            shape = {"circle": [*transform_points(v[:2]), v[2]]}
     item = dict(frame_id=i+1, source=frames[i]["source"], preview_size=frames[i]["preview_size"],
                 region_type="key", region_id=base["region_id"], **shape)
     try:
@@ -149,7 +160,7 @@ def _locate(images, poses, frames, base, anchor, j, i):
             if records[0]["clipped"]:
                 return None, "定位后选区超出画面"
     except ValueError:
-        return None, "定位后多边形无效"
+        return None, "定位后选区无效"
     return item, None
 
 
@@ -167,8 +178,8 @@ def validate_rule(request: dict, names: list[str], rule: dict) -> None:
     selected = {r["region_id"]: r for r in request["regions"] if r["frame_id"] == ref}
     for key in keys:
         r = selected.get(key, {})
-        if r.get("region_type") != "key" or not ("box" in r or "polygon" in r):
-            raise ValueError(f"主参考帧缺少 Direct Key 矩形或多边形：{key}")
+        if r.get("region_type") != "key" or not r.keys() & TEMPLATE_KEYS:
+            raise ValueError(f"主参考帧缺少单个 Direct Key 形状：{key}")
 
 
 def locate_keys(request: dict, names: list[str], thumbnails: Path, rule: dict) -> dict:

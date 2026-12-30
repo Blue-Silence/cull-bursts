@@ -69,6 +69,14 @@ $photos = '..\sample'
 
 默认只向标准输出写 JSON。加 `-o ..\sample_scores\trial.json` 可另存新文件。三项指标均为同一部位内数值越高越锐，量纲不同，分开比较。工具保留各项原始值，不合成总分或自动淘汰。详见[评分说明和实拍验证](docs/sharpness.md)。
 
+### 给摄影师保存评分预览
+
+评分时加 `--previews`，每张照片保留完整背景、选区轮廓、整体与重点分数，以及各部位的 Tenengrad 分数和同部位排名。等本次请求全部算完，再按组打包独立的 JPEG。已有评分 JSON 也能[直接补图](docs/sharpness.md#保存评分预览)。
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request ..\sample_region_previews\region_request_5513_5514.json --previews
+```
+
 ### 可选抽查 · 标框位置
 
 查看标有蓝色整体框和橙色重点框的缩略图。该步骤不生成原始像素裁切。

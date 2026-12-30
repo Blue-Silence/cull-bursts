@@ -1,6 +1,6 @@
 # 在连拍内比较局部锐度
 
-从同一份[区域请求](regions.md)读取每帧的整体和重点区域。矩形、多边形和部位内的并集共用同一套锐度计算。评分只读取本地全分辨率 JPEG，逐帧处理，保留清单中的组号、帧号和文件名。返回 JSON，不生成图像、不回写原片。
+从同一份[区域请求](regions.md)读取每帧的整体和重点区域。矩形、多边形和部位内的并集共用同一套锐度计算。评分只读取本地全分辨率 JPEG，逐帧处理，保留清单中的组号、帧号和文件名。默认返回 JSON。可同时另存带评分的缩略图，原片保持不变。
 
 ## 调用
 
@@ -26,6 +26,26 @@ request = read_region_request(Path("../sample_region_previews/region_request_000
 result = score_burst(root, groups, **request)
 for frame in result["frames"]:
     print(frame["source"], frame["general_sharpness"], frame["key_sharpness"])
+```
+
+## 保存评分预览
+
+给摄影师复核时，评分命令加 `--previews`。等请求中的各帧全部算完，工具再把分数和排名画到保留完整背景的独立缩略图上，每组一个 ZIP。使用 Direct 区域 JSON 或 SAM 蒙版 ZIP 均可，不重新运行分割或锐度计算。
+
+```powershell
+$req = '..\sample_region_previews\region_request_5513_5514.json'
+.\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --request $req --previews ..\sample_score_previews\pair.zip
+```
+
+- 省略 ZIP 路径时，若同时有 `-o report.json`，预览保存在同目录的 `report.previews.zip`。否则保存在照片根目录旁的 `<目录名>_score_previews/burst_XXXX.zip`。不会覆盖已有文件。可用 `--max-side` 修改默认的 1536 像素长边上限。
+- 左上角标出文件名、已评分张数与整组张数、整体和重点的 Tenengrad 分数。没有对应区域时用 `--`。标签用短线连接实际轮廓，青色 G 表示整体区域，橙色 K 表示重点区域。一个 `union` 共用一个标签。
+- 部位排名只比较本次请求中类型和 `region_id` 相同的帧。按未舍入的 Tenengrad 降序排列，显示两位小数。相同分数并列，例如 1、1、3。只有一张时不显示名次。若 20 张中只评了两张，`#1/2` 表示在这两张中领先。部位排名仅供复核，选片建议仍需结合其他证据。
+- `manifest.json` 保留每帧的整体与重点评分、选区轮廓和每个部位的 `score`，其中 `tenengrad`、`rank` 和 `count` 分别是原值、名次和可比帧数。标注图只在本地保存，评分 JSON 格式不变。
+
+如果已有同一份请求的评分 JSON，可以直接补图。工具会核对组号、帧顺序、文件名、部位、类型、外接矩形和有效像素数。改过原片或蒙版后请重新评分，即使文件名、外接矩形和像素数仍然相同。
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.get_region_previews ..\sample --request $req --scores ..\sample_scores\sharpness_5513_5514.json -o ..\sample_score_previews\pair_review.zip
 ```
 
 ## 如何读结果

@@ -118,6 +118,11 @@ class SegmentationTests(unittest.TestCase):
         self.assertNotIn("masks/", json.dumps(scores))
         self.assertEqual(scores["frames"][0]["general_sharpness"]["pixels"], 1600)
         self.assertIsNone(scores["frames"][1]["key_sharpness"])
+        scored = list(get_region_previews(self.root, self.groups, **request, scores=scores))
+        for _, items in scored:
+            region = next(r for r in items if r["region_id"] == "body")
+            self.assertEqual(region["score"]["count"], 2)
+            self.assertEqual(len(region["preview_contours"]), 2)
 
     def test_invalid_requests_rejected_before_loading_weights(self):
         for spec in ({}, {"points": []}, {"points": [[1, 2, 0]]},

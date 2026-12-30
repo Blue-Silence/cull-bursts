@@ -1,6 +1,7 @@
 """Export low-resolution region overlays for optional visual inspection."""
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -14,6 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="抽查标框位置，蓝色 G 表示整体，橙色 K 表示重点")
     parser.add_argument("root", type=Path, help="照片根目录")
     parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON 或本地蒙版 ZIP")
+    parser.add_argument("--scores", type=Path, help="同一请求已保存的评分 JSON，直接标注分数和部位排名")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取照片根目录下的 burst_list.txt")
     parser.add_argument("--max-side", type=int, default=DEFAULT_MAX_SIDE, help="预览图长边像素上限")
     parser.add_argument("-o", "--output", type=Path, help="新 ZIP 文件的路径")
@@ -27,13 +29,25 @@ def main(argv: list[str] | None = None) -> int:
         request = read_region_request(args.request)
         groups = read_bursts(args.source or root / "burst_list.txt")
         burst_id = request["burst_id"]
-        default = root.parent / f"{root.name}_region_previews" / f"burst_{burst_id:04d}.zip"
+        scores = None
+        if args.scores:
+            scores = json.loads(args.scores.read_text(encoding="utf-8-sig"))
+            if not isinstance(scores, dict) or scores.get("method") != "masked_sharpness_v1":
+                raise ValueError("--scores 需要本项目的锐度评分 JSON")
+        suffix = "score_previews" if scores is not None else "region_previews"
+        default = root.parent / f"{root.name}_{suffix}" / f"burst_{burst_id:04d}.zip"
         output = args.output or default
-        count = write_region_preview_zip(output, root, groups, **request, max_side=args.max_side)
+        count = write_region_preview_zip(output, root, groups, **request, max_side=args.max_side,
+                                         scores=scores)
         print(f"已生成 {output}，第 {burst_id} 组共 {count} 张标框预览")
         return 0
     except (OSError, ValueError) as error:
         print(f"错误：{error}", file=sys.stderr)
+        return 1
+    except (KeyError, TypeError, AttributeError) as error:
+        if not args.scores:
+            raise
+        print(f"评分 JSON 字段缺失或无效：{error}", file=sys.stderr)
         return 1
 
 

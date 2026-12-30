@@ -32,6 +32,7 @@ region_request*.json
 *_scores/
 sharpness*.json
 region_check*.zip
+*.previews.zip
 sam31*.zip
 sam31*.json
 sam3.1*.pt

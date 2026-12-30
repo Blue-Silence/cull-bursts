@@ -11,6 +11,7 @@ from .archives import write_image_zip
 from .manifest import Bursts
 from .previews import DEFAULT_MAX_SIDE, Preview, encode_preview, load_preview
 from .regions import Box, Size, group_regions, prepare_regions
+from .score_labels import draw_scores, ranked_frames
 
 COLORS = {"general": "#47E5FF", "key": "#FFBD38"}
 
@@ -26,7 +27,7 @@ def _outlines(mask: Image.Image, box: Box) -> list[list[tuple[int, int]]]:
     ]
 
 
-def _annotate(
+def _draw_outlines(
     image: Image.Image, oriented_size: Size, records: list[dict], details: dict[str, Image.Image]
 ) -> None:
     """Project native regions to the actual display size. Draw key regions last."""
@@ -34,10 +35,8 @@ def _annotate(
     sw, sh = oriented_size
     draw = ImageDraw.Draw(image)
     line = max(1, round(max(w, h) / 560))
-    font = ImageFont.load_default(size=max(11, round(max(w, h) / 88)))
     dark = "#101923"
     counters = {"general": 0, "key": 0}
-    occupied = []
     for record in sorted(records, key=lambda r: r["region_type"] == "key"):
         kind = record["region_type"]
         color = COLORS[kind]
@@ -60,6 +59,20 @@ def _annotate(
             # ImageDraw includes the right and lower edges, whereas our boxes exclude them.
             draw.rectangle((x0 - 1, y0 - 1, x1, y1), outline=dark, width=1)
             draw.rectangle((x0, y0, x1 - 1, y1 - 1), outline=color, width=min(line, x1 - x0, y1 - y0))
+
+
+def _plain_labels(image: Image.Image, records: list[dict]) -> None:
+    draw = ImageDraw.Draw(image)
+    w, h = image.size
+    line = max(1, round(max(w, h) / 560))
+    font = ImageFont.load_default(size=max(11, round(max(w, h) / 88)))
+    dark = "#101923"
+    occupied = []
+    for record in sorted(records, key=lambda r: r["region_type"] == "key"):
+        kind = record["region_type"]
+        color = COLORS[kind]
+        tag, name = record["label"], record["region_id"]
+        x0, y0, x1, y1 = record["preview_box"]
         label = f"{tag}  {name}" if name.isascii() and name.isprintable() and len(name) <= 22 else tag
         l, t, r, b = draw.textbbox((0, 0), label, font=font)
         tw, th = r - l + 12, b - t + 10
@@ -95,14 +108,28 @@ def _annotate(
 
 def get_region_previews(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
-    max_side: int = DEFAULT_MAX_SIDE,
+    max_side: int = DEFAULT_MAX_SIDE, scores: dict | None = None,
 ) -> Iterator[tuple[Preview, list[dict]]]:
-    for index, name, requests in group_regions(groups, burst_id, regions):
+    items = list(group_regions(groups, burst_id, regions))
+    if scores is not None:
+        ranked = ranked_frames(scores, burst_id, items)
+    for index, name, requests in items:
         try:
             image, size, orientation = load_preview(root, name, max_side)
             oriented = size[::-1] if orientation in (5, 6, 7, 8) else size
             records, details = prepare_regions(requests, oriented)
-            _annotate(image, oriented, records, details)
+            _draw_outlines(image, oriented, records, details)
+            if scores is None:
+                _plain_labels(image, records)
+            else:
+                for record in records:
+                    name_id = record["region_id"]
+                    x0, y0, x1, y1 = record["source_box"]
+                    pixels = (details[name_id].histogram()[255] if name_id in details
+                              else (x1 - x0) * (y1 - y0))
+                    if ranked[index]["region_scores"][name_id]["pixels"] != pixels:
+                        raise ValueError(f"区域 {name_id} 的评分像素数与预览不符")
+                draw_scores(image, records, ranked[index], COLORS, len(items), len(groups[burst_id - 1]))
             preview = encode_preview(image, name, index, size, orientation)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
             raise ValueError(f"第 {burst_id} 组第 {index} 张 {name}：{error}") from error
@@ -111,10 +138,20 @@ def get_region_previews(
 
 def write_region_preview_zip(
     destination: Path, root: Path, groups: Bursts, burst_id: int, regions: list[dict], *,
-    max_side: int = DEFAULT_MAX_SIDE,
+    max_side: int = DEFAULT_MAX_SIDE, scores: dict | None = None,
 ) -> int:
-    items = get_region_previews(root, groups, burst_id, regions, max_side=max_side)
+    items = get_region_previews(root, groups, burst_id, regions, max_side=max_side, scores=scores)
     header = {"burst_id": burst_id, "max_side": max_side, "colors": COLORS}
-    return write_image_zip(destination, header, (
-        (p.filename, p.jpeg, {**p.metadata(), "regions": records}) for p, records in items
-    ))
+    if scores is not None and 1 <= burst_id <= len(groups):
+        header.update(metric="tenengrad", rank_scope="requested_frames", burst_size=len(groups[burst_id - 1]))
+
+    def entries():
+        for i, (p, records) in enumerate(items):
+            info = {**p.metadata(), "regions": records}
+            if scores is not None:
+                row = scores["frames"][i]
+                for key in ("general_sharpness", "key_sharpness"):
+                    info[key] = row[key]
+            yield p.filename, p.jpeg, info
+
+    return write_image_zip(destination, header, entries())

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from ai_culling.aesthetics import attach_reviews, read_reviews
-from ai_culling.manifest import read_bursts
+from ai_culling.manifest import read_batch_id, read_bursts
 from ai_culling.region_previews import write_region_previews
 from ai_culling.regions import read_region_request
 
@@ -30,13 +30,17 @@ def main(argv: list[str] | None = None) -> int:
         if not root.is_dir():
             raise ValueError(f"照片根目录无效：{root}")
         request = read_region_request(args.request)
-        groups = read_bursts(args.source or root / "burst_list.txt")
+        source = args.source or root / "burst_list.txt"
+        groups = read_bursts(source)
         burst_id = request["burst_id"]
         scores = None
         if args.scores:
             scores = json.loads(args.scores.read_text(encoding="utf-8-sig"))
             if not isinstance(scores, dict) or scores.get("method") != "masked_sharpness_v1":
                 raise ValueError("--scores 需要本项目的锐度评分 JSON")
+            batch_id = read_batch_id(source)
+            if batch_id and scores.get("batch_id", batch_id) != batch_id:
+                raise ValueError("评分报告与清单的批次不一致")
             if args.aesthetics or not any("aesthetic_score" in row for row in scores["frames"]):
                 scores = attach_reviews(scores, read_reviews(root, args.aesthetics),
                                         explicit=args.aesthetics is not None)

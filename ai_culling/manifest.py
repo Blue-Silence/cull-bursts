@@ -1,8 +1,32 @@
 """Read and write user-editable burst lists without touching any photos."""
 
+import json
+import re
+import secrets
+from datetime import date
 from pathlib import Path, PureWindowsPath
 
 Bursts = list[list[str]]
+
+
+def new_batch_id() -> str:
+    return f"{date.today():%Y%m%d}-{secrets.randbelow(1_000_000):06d}"
+
+
+def validate_batch_id(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{8}-[0-9]{6}", value):
+        raise ValueError("batch_id 应为 YYYYMMDD 加连字符和六位数字")
+    date(int(value[:4]), int(value[4:6]), int(value[6:8]))
+    return value
+
+
+def read_batch_id(source: Path) -> str | None:
+    """Legacy and hand-written lists have no batch metadata."""
+    path = source.with_suffix(".batch.json")
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    return validate_batch_id(data.get("batch_id") if isinstance(data, dict) else None)
 
 
 def relative_jpeg(line: str) -> str:
@@ -40,12 +64,21 @@ def read_bursts(source: Path) -> Bursts:
     return groups
 
 
-def write_bursts(destination: Path, groups: Bursts) -> None:
+def write_bursts(destination: Path, groups: Bursts, *, batch_id: str | None = None) -> None:
     """Create a fresh list. Never replace an existing file, even after a race."""
     if destination.suffix.lower() != ".txt":
         raise ValueError("请使用 .txt 文件保存清单")
     if not groups or not all(groups):
         raise ValueError("不能写入空清单或空组")
+    if batch_id is not None:
+        validate_batch_id(batch_id)
     blocks = ["\n".join(relative_jpeg(name) for name in group) for group in groups]
     with destination.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write("\n\n".join(blocks) + "\n")
+    if batch_id is not None:
+        try:
+            with destination.with_suffix(".batch.json").open("x", encoding="utf-8") as meta:
+                meta.write(json.dumps({"batch_id": batch_id}) + "\n")
+        except OSError:
+            destination.unlink()
+            raise

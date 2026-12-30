@@ -7,7 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from ai_culling.bursts import scan_jpegs
-from ai_culling.manifest import read_bursts, write_bursts
+from ai_culling.manifest import new_batch_id, read_bursts, write_bursts
 from ai_culling.similarity import DEFAULT_MIN_SIMILARITY
 
 
@@ -97,10 +97,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not groups:
             raise ValueError("没有找到 JPG/JPEG 照片，未生成清单。子目录需加 --recursive")
-        write_bursts(output, groups)
+        batch_id = new_batch_id()
+        write_bursts(output, groups, batch_id=batch_id)
         for note in notes:
             print(f"请复核：{note}", file=sys.stderr)
-        print(f"已生成 {output}，共 {len(groups)} 组，{sum(map(len, groups))} 张")
+        print(f"已生成 {output}，批次 {batch_id}，共 {len(groups)} 组，{sum(map(len, groups))} 张")
         return 0
     except (OSError, ValueError) as error:
         print(f"错误：{error}", file=sys.stderr)

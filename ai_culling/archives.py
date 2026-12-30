@@ -45,25 +45,30 @@ def write_image_zip(
         return _write_images(archive.writestr, header, entries)
 
 
-def write_image_folder(
-    destination: Path, header: dict, entries: Iterable[tuple[str, bytes, dict]]
-) -> int:
-    """Publish a complete directory so photos can be opened without unzipping."""
+@contextmanager
+def new_folder(destination: Path) -> Iterator[Path]:
+    """Publish the whole folder only after every output succeeded."""
     if destination.exists():
         raise FileExistsError(f"{destination} 已存在，请指定新目录")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent, prefix=".culling-") as tmp:
-        folder = Path(tmp) / "images"
+        folder = Path(tmp) / "output"
         folder.mkdir()
+        yield folder
+        if destination.exists():
+            raise FileExistsError(f"{destination} 已存在，请指定新目录")
+        folder.rename(destination)
 
+
+def write_image_folder(
+    destination: Path, header: dict, entries: Iterable[tuple[str, bytes, dict]]
+) -> int:
+    """Publish a complete directory so photos can be opened without unzipping."""
+    with new_folder(destination) as folder:
         def write(name: str, data: bytes) -> None:
             if name != Path(name).name:
                 raise ValueError("评分图文件名无效")
             with (folder / name).open("xb") as stream:
                 stream.write(data)
 
-        count = _write_images(write, header, entries)
-        if destination.exists():
-            raise FileExistsError(f"{destination} 已存在，请指定新目录")
-        folder.rename(destination)
-        return count
+        return _write_images(write, header, entries)

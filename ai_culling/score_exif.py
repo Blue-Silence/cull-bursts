@@ -26,7 +26,9 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         f"Key {value(key)} {rank_text(ranks['key_sharpness'])}",
         f"Weighted Key {number} {rank_text(ranks['weighted_key_score'])}",
     ]
-    if "subject_group_count" in frame:
+    if "group_name" in frame:
+        summary.insert(0, f"Group {frame['group_name']}")
+    elif "subject_group_count" in frame:
         summary.insert(0, f"Group {frame['subject_group']}/{frame['subject_group_count']}")
     if "aesthetic_score" in frame:
         summary.append(f"Aesthetic {score_text(frame['aesthetic_score'])} {rank_text(ranks['aesthetic_score'])}")
@@ -56,6 +58,10 @@ def score_exif(scores: dict, frame: dict, records: list[dict], burst_size: int) 
         "key_outside_general_pixels": frame["key_outside_general_pixels"],
         "region_scores": regions,
     }
+    if "group_name" in frame:
+        payload.update(batch_id=scores["batch_id"], group_name=frame["group_name"],
+                       final_group_id=frame["final_group_id"], final_group_size=frame["final_group_size"],
+                       final_scored_count=frame["final_scored_count"])
     comment = text
     if "aesthetic_score" in frame:
         reason = frame["aesthetic_reason"]

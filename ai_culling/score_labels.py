@@ -43,7 +43,11 @@ def ranked_frames(scores: dict, burst_id: int, items: list) -> dict[int, dict]:
                 raise ValueError(f"{source} 区域 {name} 的分数无效")
             by_region[frame.get("subject_group", 1), kind, name].append(details[name])
         ranked[index] = {**frame, "region_scores": details}
-        if len(scores.get("subject_groups", [])) > 1:
+        if "group_name" in frame:
+            parts = scores.get("subject_groups", [])
+            members = parts[frame["subject_group"] - 1]["frame_ids"] if parts else frames
+            ranked[index]["final_scored_count"] = len(members)
+        elif len(scores.get("subject_groups", [])) > 1:
             ranked[index]["subject_group_count"] = len(scores["subject_groups"])
     for rows in by_region.values():
         ranks = competition_ranks([row["tenengrad"] for row in rows])
@@ -77,6 +81,9 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     name_font = title if name.isascii() else _font(round(unit * 1.12), True, True)
     if name_font is None or not name.isprintable():
         name, name_font = f"Frame {frame['frame_id']}", title
+    group_name = frame.get("group_name")
+    if group_name:
+        count, total = frame["final_scored_count"], frame["final_group_size"]
     scope = f"已评 {count}/{total} 张" if cn else f"Scored {count}/{total}"
     if "subject_group_count" in frame:
         number = f"{frame['subject_group']}/{frame['subject_group_count']}"
@@ -99,7 +106,8 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     required = round(max(map(label.getlength, labels)) + max(map(title.getlength, nums))
                      + rank_width + 4 * pad)
     width = min(w - 2 * left, max(required, unit * 17))
-    height = round(unit * (7.15 + (len(labels) - 3) * 1.62))
+    extra = round(unit * 1.4) if group_name else 0
+    height = round(unit * (7.15 + (len(labels) - 3) * 1.62)) + extra
     if width < required or height + left > h:
         return None
     if name_font.getlength(name) + label.getlength(scope) + 3 * pad > width:
@@ -112,10 +120,14 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     y = left + unit
     draw.text((x, y), name, WHITE, font=name_font, anchor="lm")
     draw.text((right, y), scope, MUTED, font=label, anchor="rm")
-    y = left + round(unit * 1.95)
+    if group_name:
+        y += extra
+        draw.text((x, y), "组名" if cn else "Group", MUTED, font=label, anchor="lm")
+        draw.text((right, y), group_name, WHITE, font=title, anchor="rm")
+    y = left + extra + round(unit * 1.95)
     draw.line((x, y, right, y), fill="#425364", width=max(1, unit // 20))
     for i, color in enumerate(accents):
-        y = left + round(unit * (2.85 + i * 1.62))
+        y = left + extra + round(unit * (2.85 + i * 1.62))
         draw.text((x, y), labels[i], color, font=label, anchor="lm")
         draw.text((right - rank_width - pad, y), nums[i], WHITE, font=title, anchor="rm")
         draw.text((right, y), ranks[i], color, font=title, anchor="rm")

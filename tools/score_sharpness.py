@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from ai_culling.manifest import read_bursts, write_bursts
+from ai_culling.manifest import read_batch_id, read_bursts, write_bursts
 from ai_culling.region_previews import write_region_previews
 from ai_culling.regions import read_region_request
 from ai_culling.sharpness import score_burst
@@ -44,7 +44,9 @@ def main(argv: list[str] | None = None) -> int:
             if output.exists():
                 raise FileExistsError(f"{output} 已存在，请用 -o 指定新路径")
         request = read_region_request(args.request)
-        groups = read_bursts(args.source or root / "burst_list.txt")
+        source = args.source or root / "burst_list.txt"
+        groups = read_bursts(source)
+        batch_id = read_batch_id(source)
         previews = args.previews
         if previews is True:
             previews = (output.with_suffix(".previews.zip") if output else
@@ -56,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("--max-side 必须为正整数")
         result = score_burst(root, groups, **request, min_subject_similarity=args.min_subject_similarity,
                              aesthetics=args.aesthetics)
+        if batch_id:
+            result["batch_id"] = batch_id
         split_info = result.get("subject_split", {})
         if split_info.get("missing_general"):
             missing = "、".join(map(str, split_info["missing_general"]))
@@ -67,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             write_region_previews(previews, root, groups, **request, max_side=args.max_side, scores=result)
             print(f"已生成评分图 {previews}", file=sys.stderr)
         if refined is not None:
-            write_bursts(refined, refined_bursts(groups, result))
+            write_bursts(refined, refined_bursts(groups, result), batch_id=batch_id)
             print(f"已另存补切清单 {refined}", file=sys.stderr)
         if output is None:
             print(data)

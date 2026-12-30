@@ -61,6 +61,23 @@ for frame in result["frames"]:
 
 评分时按 `source` 匹配[首轮美学评分表](aesthetics.md)，默认查找照片根目录的 `aesthetics.json`，也可传 `--aesthetics 路径`。`get_region_previews --scores` 可用相同参数给旧报告补图。美学绝对分不参与锐度计算或主体补切，只在最终子组内独立排名。单张组里的 75 分仍为 75 分，名次是 `#1/1`。
 
+## 最终组名
+
+先保存各组评分，等 GPT 和主体相似度检查都完成，再运行一次 `tools.finalize_groups`。输入为评分时的清单、同批评分报告及需要出图的原区域请求。下例复用原始 58 组清单中两组的实拍报告。
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.finalize_groups ..\sample `
+  --scores ..\sample_subjects\5469_5470_boxes_scores.json ..\sample_ranked\burst_0004_scores.json `
+  --previews ..\sample_subjects\5469_5470_boxes_request.json ..\sample_ranked\burst_0004_request.json `
+  -o ..\review_final
+```
+
+- `--list` 指定 GPT 复核后、主体补切前的清单。各组评分报告都应引用这份清单。按清单和原帧顺序汇总补切，报告传入顺序不限。每组最多一份报告。未提供报告的组沿用原分界，未评分帧保留在清单中。运行前请确认所有需要补切的组都已提交。
+- [批次标识](burst-list.md#生成与检查)取自初分清单旁的 `.batch.json`。缺失时沿用报告中的批次，二者都没有时按收尾当天生成新批次。最终组名如 `20261230-482193-0005`。整批统一从 `0001` 连续编号。上例中第 1 组拆成两组，原第 4 组顺延至第 5 组。
+- 新目录中，`burst_list.txt` 是补切后的清单，`final_groups.json` 按最终顺序列出组名和原片路径。`scores_XXXX.json` 和 `review_XXXX` 的文件编号保留输入组号，方便复用原请求。每帧的 `group_name`、`final_group_id` 和 `final_group_size` 分别表示最终组名、序号和张数。原评分、原清单与照片不变。
+- `--previews` 可省略，或传入一个或多个请求 JSON 或蒙版 ZIP。最终组名显示在评分图左上角，同时进入图片索引和全尺寸 PNG 的 EXIF。可用 `--max-side` 改出无 EXIF 的小图。重新出图时用 `get_region_previews --scores` 读取带组名的报告、**评分时的清单**和原请求，无需重新测量或编号。
+- 单组 `score_sharpness --previews` 供过程复核，尚未分配最终组名。修改分界后请重新汇总整批结果，避免使用旧编号。
+
 ## 保存评分预览
 
 给摄影师复核时，评分命令加 `--previews`。请求中的各帧全部算完后，直接从每张原始 JPEG 解码、转正，保留完整背景，在原尺寸上绘制轮廓和评分。每帧输出独立的无损 PNG，保留 ICC 色彩配置。放大到 100% 时，标注覆盖之外的 RGB 像素与本地解码结果相同。查看被文字或线条遮住的细节时仍需打开原片。Direct 请求和 SAM 蒙版包都能使用。

@@ -7,6 +7,7 @@
 | [本地区域处理](../ai_culling/regions.py) | 清单、原片和区域请求 | 内存中的原图像素及整体、重点蒙版 | 已实现 |
 | [可选的 SAM 3.1 分割](segment_regions.py) | 清单、原片、含粗框或点的请求及本地官方权重 | 可直接用于评分和抽查的蒙版 ZIP | 已通过离线测试，待官方权重实测 |
 | [锐度分析](score_sharpness.py) | 清单、原片和区域请求 | 主体子组、各项锐度、首轮美学分与组内排名 JSON，可另存补切清单 | 默认按 General 区域复核，待更多实拍盲测 |
+| [最终分组](finalize_groups.py) | 评分时的清单、各组评分报告，可选原区域请求 | 补切后的清单、全批次连续组名、带组名的评分 JSON 和可选评分图 | [已实现](../docs/sharpness.md#最终组名) |
 | 推荐导出 | 经复核的推荐 | 独立的 `selection_list.txt` | 待开发 |
 | [评分预览](score_sharpness.py) | 评分时加 `--previews`，或用 `get_region_previews --scores` 复用已有结果 | 每帧一张含评分 EXIF 的全尺寸 PNG，可保存至目录或 ZIP。指定 `--max-side` 时输出轻量 JPEG | 已实现 |
 | [标框抽查](get_region_previews.py) | 清单、照片根目录和区域请求 | 带 G、K 标记的 JPEG 预览及索引 | 按需调用 |

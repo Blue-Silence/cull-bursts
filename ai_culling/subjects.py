@@ -106,10 +106,12 @@ def split_subjects(frames: list[dict], views: list[SubjectView | None], threshol
     return {"threshold": threshold, "count": group}
 
 
-def refined_bursts(groups: Bursts, scores: dict) -> Bursts:
+def split_burst(source: list[str], scores: dict) -> Bursts:
     """Insert boundaries before the first original frame of each new subgroup."""
-    index = scores["burst_id"] - 1
-    source = groups[index]
     starts = [0] + [g["frame_ids"][0] - 1 for g in scores.get("subject_groups", [])[1:]]
-    parts = [source[a:b] for a, b in zip(starts, starts[1:] + [len(source)], strict=True)]
-    return groups[:index] + parts + groups[index + 1:]
+    return [source[a:b] for a, b in zip(starts, starts[1:] + [len(source)], strict=True)]
+
+
+def refined_bursts(groups: Bursts, scores: dict) -> Bursts:
+    index = scores["burst_id"] - 1
+    return groups[:index] + split_burst(groups[index], scores) + groups[index + 1:]

@@ -21,6 +21,9 @@ Thumbs.db
 *.[nN][kK][sS][cC]
 NKSC_PARAM/
 burst_list*.txt
+*.batch.json
+final_groups.json
+scores_*.json
 selection_list*.txt
 aesthetics*.json
 !examples/*.example.txt

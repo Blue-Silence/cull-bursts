@@ -1,4 +1,4 @@
-"""Group JPEG captures by shutter time, frame limit and visual similarity."""
+"""Group photos by shutter time, frame limit and visual similarity."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -8,6 +8,7 @@ from pathlib import Path
 from PIL import ExifTags, Image
 
 from .manifest import Bursts
+from .photos import PHOTO_FORMATS, open_photo
 from .similarity import DEFAULT_MIN_SIMILARITY, split_by_similarity
 
 
@@ -25,8 +26,8 @@ def _ascii(value: object) -> str:
 
 
 def read_capture(file: Path, root: Path) -> Capture:
-    """Read the camera clock from JPEG headers only. Never fall back to mtime."""
-    with Image.open(file, formats=["JPEG"]) as image:
+    """Read the camera clock from EXIF. Never fall back to mtime."""
+    with open_photo(file) as image:
         exif = image.getexif()
         # Some exporters put these tags directly in IFD0.
         tags = exif.get_ifd(ExifTags.IFD.Exif)
@@ -73,11 +74,11 @@ def group_captures(
     return groups
 
 
-def scan_jpegs(
+def scan_photos(
     root: Path, max_interval: Fraction, max_frames: int, *, recursive: bool = False,
     min_similarity: float | None = DEFAULT_MIN_SIMILARITY,
 ) -> tuple[Bursts, list[str]]:
-    """Pass min_similarity=None to use only JPEG headers and skip pixel decoding."""
+    """Pass min_similarity=None to skip the composition comparison."""
     if min_similarity is not None and not 0 <= min_similarity <= 1:
         raise ValueError("相似度阈值必须在 0 到 1 之间")
     photos: list[Capture] = []
@@ -87,7 +88,7 @@ def scan_jpegs(
     files = root.rglob("*") if recursive else root.iterdir()
     # Stable scan order also keeps the reference name in tie warnings reproducible.
     for file in sorted(files, key=lambda p: _name_key(p.as_posix())):
-        if file.suffix.lower() not in {".jpg", ".jpeg"} or not file.is_file():
+        if file.suffix.lower() not in PHOTO_FORMATS or not file.is_file():
             continue
         name = file.relative_to(root).as_posix()
         if file.is_symlink():
@@ -115,3 +116,6 @@ def scan_jpegs(
         groups = split_by_similarity(root, timed, min_similarity, max_frames, notes)
     groups.extend([name] for name in sorted(unknown, key=_name_key))
     return groups, sorted(notes, key=_name_key)
+
+
+scan_jpegs = scan_photos  # Original Python API.

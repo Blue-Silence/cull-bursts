@@ -9,6 +9,7 @@ from PIL import Image, ImageOps
 
 from .archives import write_image_zip
 from .manifest import Bursts
+from .photos import open_photo
 
 DEFAULT_MAX_SIDE = 1536
 REVIEW_QUALITY = 100
@@ -53,17 +54,17 @@ class Preview:
 
 
 def load_preview(root: Path, name: str, max_side: int | None) -> tuple[Image.Image, tuple[int, int], int]:
-    """Decode an upright JPEG. A native review copy bypasses thumbnailing altogether."""
+    """Decode an upright photo. A native review copy bypasses thumbnailing altogether."""
     if max_side is not None and max_side < 1:
         raise ValueError("长边必须为正整数")
     root = root.resolve(strict=True)
     source = (root / name).resolve(strict=True)
     if not source.is_relative_to(root):
         raise ValueError(f"{name} 指向照片根目录之外")
-    with Image.open(source, formats=["JPEG"]) as image:
+    with open_photo(source) as image:
         original_size = image.size
         orientation = image.getexif().get(274, 1)
-        profile = image.info.get("icc_profile") if image.mode == "RGB" else None
+        profile = image.info.get("icc_profile") if image.mode in ("RGB", "RGBA") else None
         # Let the JPEG decoder downsample before rotating to limit peak memory.
         if max_side is not None:
             image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS, reducing_gap=1.0)

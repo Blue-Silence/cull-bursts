@@ -6,6 +6,8 @@ import secrets
 from datetime import date
 from pathlib import Path, PureWindowsPath
 
+from .photos import PHOTO_FORMATS
+
 Bursts = list[list[str]]
 
 
@@ -39,7 +41,7 @@ def read_batch_id(source: Path) -> str | None:
     return validate_batch_id(data.get("batch_id") if isinstance(data, dict) else None)
 
 
-def relative_jpeg(line: str) -> str:
+def relative_photo(line: str) -> str:
     path = PureWindowsPath(line)
     if (
         path.anchor
@@ -48,10 +50,13 @@ def relative_jpeg(line: str) -> str:
         or "\x00" in line
         or "\n" in line
         or "\r" in line
-        or path.suffix.lower() not in {".jpg", ".jpeg"}
+        or path.suffix.lower() not in PHOTO_FORMATS
     ):
-        raise ValueError(f"需要照片根目录内的 JPEG 相对路径，收到 {line!r}")
+        raise ValueError(f"需要照片根目录内的 JPEG 或 PNG 相对路径，收到 {line!r}")
     return line.replace("\\", "/")
+
+
+relative_jpeg = relative_photo  # Original Python API.
 
 
 def read_bursts(source: Path) -> Bursts:
@@ -66,7 +71,7 @@ def read_bursts(source: Path) -> Bursts:
                     current = []
                 continue
             try:
-                current.append(relative_jpeg(line.rstrip("\n")))
+                current.append(relative_photo(line.rstrip("\n")))
             except ValueError as error:
                 raise ValueError(f"{source} 第 {number} 行：{error}") from error
     if current:
@@ -82,7 +87,7 @@ def write_bursts(destination: Path, groups: Bursts, *, batch_id: str | None = No
         raise ValueError("不能写入空清单或空组")
     if batch_id is not None:
         validate_batch_id(batch_id)
-    blocks = ["\n".join(relative_jpeg(name) for name in group) for group in groups]
+    blocks = ["\n".join(relative_photo(name) for name in group) for group in groups]
     with destination.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write("\n\n".join(blocks) + "\n")
     if batch_id is not None:

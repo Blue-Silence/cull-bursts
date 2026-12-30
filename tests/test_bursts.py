@@ -140,8 +140,8 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(groups, [["other.jpg"], ["export.jpg"]])
         self.assertIn("DateTimeOriginal", notes[0])
 
-    def test_only_jpegs_and_explicit_recursion(self):
-        for name in ("a.NEF", "a.xmp", "b.png"):
+    def test_only_supported_photos_and_explicit_recursion(self):
+        for name in ("a.NEF", "a.xmp", "b.tiff"):
             (self.root / name).write_bytes(b"ignored")
         jpeg(self.root / "郊外 连拍" / "白 鸟.JpEg")
         self.assertEqual(run_cli(*self.generate)[0], 1)
@@ -162,7 +162,7 @@ class FolderTests(unittest.TestCase):
             jpeg(self.root / name)
         edited = "\ufeff\r\n   \r\nd.JPG\r\nb.JPG\r\n\r\n\r\na.JPG\r\n\r\n"
         self.output.write_bytes(edited.encode())
-        with patch("tools.burst_list.scan_jpegs", side_effect=AssertionError):
+        with patch("tools.burst_list.scan_photos", side_effect=AssertionError):
             code, out, err = run_cli("check", self.root)
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(read_bursts(self.output), [["d.JPG", "b.JPG"], ["a.JPG"]])

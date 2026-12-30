@@ -55,7 +55,7 @@ def _export_all(root: Path, groups: Bursts, max_side: int, folder: Path) -> None
             counts = pool.map(export_one, range(1, len(groups) + 1))
             for number, count in enumerate(counts, 1):
                 print(f"[{number}/{len(groups)}] 第 {number} 组，{count} 张", flush=True)
-        # Only start copying once every JPEG has been decoded successfully.
+        # Only start copying once every photo has been decoded successfully.
         copytree(pending, folder)
 
 

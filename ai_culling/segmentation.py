@@ -11,6 +11,7 @@ from PIL import Image, ImageOps
 
 from .archives import new_zip
 from .manifest import Bursts
+from .photos import open_photo
 from .regions import (
     GEOMETRY_KEYS, Box, Size, group_regions, prepare_regions, preview_space, resolve_regions,
 )
@@ -37,7 +38,7 @@ def _photo(root: Path, name: str) -> Path:
 
 
 def _oriented_size(root: Path, name: str) -> Size:
-    with Image.open(_photo(root, name), formats=["JPEG"]) as image:
+    with open_photo(_photo(root, name)) as image:
         return image.size[::-1] if image.getexif().get(274, 1) in (5, 6, 7, 8) else image.size
 
 
@@ -138,7 +139,7 @@ def plan_regions(
 
 def _prepare_images(root: Path, job: Job, directory: Path) -> Size:
     for offset, source in enumerate(job.sources):
-        with Image.open(_photo(root, source), formats=["JPEG"]) as image:
+        with open_photo(_photo(root, source)) as image:
             ImageOps.exif_transpose(image, in_place=True)
             if image.size != job.oriented_size:
                 raise ValueError(f"{source} 的尺寸已发生变化")

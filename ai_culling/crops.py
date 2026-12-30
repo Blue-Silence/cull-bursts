@@ -1,4 +1,4 @@
-"""Render a union of regions in the upright, full-resolution JPEG pixel grid."""
+"""Render a union of regions in the upright, full-resolution photo pixel grid."""
 
 import io
 from collections.abc import Iterator

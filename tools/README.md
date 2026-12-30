@@ -2,7 +2,7 @@
 
 | 工具 | 输入 | 预期输出 | 状态 |
 | --- | --- | --- | --- |
-| [连拍分组](burst_list.py) | JPEG、最大相邻间隔、每组张数上限、画面相似度阈值（默认 0.80） | 可编辑的 `burst_list.txt` | 已实现生成与检查 |
+| [连拍分组](burst_list.py) | JPEG 或 8 位 PNG、最大相邻间隔、每组张数上限、画面相似度阈值（默认 0.80） | 可编辑的 `burst_list.txt` | 已实现生成与检查 |
 | [独立缩略图](get_burst_previews.py) | 修订后的清单、照片根目录、组号或全部组 | 每组一个 ZIP，内含独立 JPEG 和索引，可另存[美学评分表](../docs/aesthetics.md) | 已实现单组、分批和全部组 |
 | [本地区域处理](../ai_culling/regions.py) | 清单、原片和区域请求 | 内存中的原图像素及整体、重点蒙版 | 已实现 |
 | [可选的 SAM 3.1 分割](segment_regions.py) | 清单、原片、含粗框或点的请求及本地官方权重 | 可直接用于评分和抽查的蒙版 ZIP | 已通过离线测试，待官方权重实测 |
@@ -18,7 +18,7 @@
 ## 开发入口
 
 - 在仓库根目录用 `python -m tools.burst_list --help` 查看命令。使用示例见[项目首页](../README.md)。
-- [拍摄时间与分组](../ai_culling/bursts.py) 中的 `scan_jpegs` 只用于首次分组。
+- [拍摄时间与分组](../ai_culling/bursts.py) 中的 `scan_photos` 只用于首次分组。`scan_jpegs` 保留为兼容入口。
 - 浏览、分析和导出应调用 [`read_bursts`](../ai_culling/manifest.py)，返回按清单顺序排列的分组，每组为相对路径字符串列表。用照片根目录解析路径，不能用清单所在目录代替。
 - [`get_burst_previews`](../ai_culling/previews.py) 按需逐张返回预览字节和元数据，可供后续接口直接使用。命令行打包调用同一实现。详见[预览说明](../docs/burst-previews.md)。
 - [`get_burst_crops`](../ai_culling/crops.py) 从转正后的原片提取矩形和多边形的并集。调用者可直接读取 PNG 字节和各区域坐标。详见[裁切说明](../docs/burst-crops.md)。

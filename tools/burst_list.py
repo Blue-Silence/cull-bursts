@@ -6,7 +6,7 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-from ai_culling.bursts import scan_jpegs
+from ai_culling.bursts import scan_photos
 from ai_culling.manifest import new_batch_id, read_bursts, write_bursts
 from ai_culling.similarity import DEFAULT_MIN_SIMILARITY
 
@@ -91,12 +91,12 @@ def main(argv: list[str] | None = None) -> int:
         output = args.output or default
         if output.exists():
             raise ValueError(f"{output} 已存在，请用 check 查看或指定其他 --output 路径")
-        groups, notes = scan_jpegs(
+        groups, notes = scan_photos(
             root, args.max_interval, args.max_frames, recursive=args.recursive,
             min_similarity=args.min_similarity,
         )
         if not groups:
-            raise ValueError("没有找到 JPG/JPEG 照片，未生成清单。子目录需加 --recursive")
+            raise ValueError("没有找到 JPG、JPEG 或 PNG 照片，未生成清单。子目录需加 --recursive")
         batch_id = new_batch_id()
         write_bursts(output, groups, batch_id=batch_id)
         for note in notes:

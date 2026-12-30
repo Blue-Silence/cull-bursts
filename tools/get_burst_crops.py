@@ -1,4 +1,4 @@
-"""Crop multiple regions per frame from the original JPEGs in a burst."""
+"""Crop multiple regions per frame from the original photos in a burst."""
 
 import argparse
 import sys
@@ -10,7 +10,7 @@ from ai_culling.regions import read_region_request
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="从全分辨率 JPEG 提取矩形和多边形并集，每帧一张透明 PNG")
+    parser = argparse.ArgumentParser(description="从全分辨率 JPEG 或 PNG 提取矩形和多边形并集，每帧一张透明 PNG")
     parser.add_argument("root", type=Path, help="照片根目录")
     parser.add_argument("--request", required=True, type=Path, help="区域定义 JSON 或本地蒙版 ZIP")
     parser.add_argument("--list", dest="source", type=Path, help="默认读取根目录下的 burst_list.txt")

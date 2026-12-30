@@ -35,9 +35,9 @@
 | `index` | 从 1 开始的组内序号，分批取图也不重新编号 |
 | `source` | 相对于照片根目录的原始文件路径 |
 | `preview` | ZIP 内的 JPEG 文件名 |
-| `original_size` | 存储在原始 JPEG 中的像素尺寸 |
+| `original_size` | 原始 JPEG 或 PNG 的像素尺寸 |
 | `orientation` | 原始 EXIF 方向，缺省为 1 |
-| `oriented_size` | 原始 JPEG 按 EXIF 方向转正后的尺寸 |
+| `oriented_size` | 原片按 EXIF 方向转正后的尺寸 |
 | `preview_size` | 当前预览文件的实际尺寸 |
 
 在预览上选取区域时，保持原片也按 EXIF 方向转正。区域边界的横坐标乘以转正后的原片宽度与预览宽度之比，纵坐标同理。水平和垂直分别换算，避免缩放取整或竖拍造成偏移。锐度测量始终使用原片。

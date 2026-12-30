@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .manifest import Bursts
+from .photos import open_photo
 
 # Leave subtle pose changes for review of the individual previews.
 DEFAULT_MIN_SIMILARITY = 0.80
@@ -16,9 +17,10 @@ SIZE = (96, 64)
 
 
 def blurred_thumbnail(path: Path) -> np.ndarray:
-    """Use the JPEG decoder's reduced grayscale mode before resizing and blurring."""
-    with Image.open(path, formats=["JPEG"]) as image:
-        image.draft("L", SIZE)
+    """Use reduced decoding when available before resizing and blurring."""
+    with open_photo(path) as image:
+        if image.format == "JPEG":
+            image.draft("L", SIZE)
         ImageOps.exif_transpose(image, in_place=True)
         gray = image if image.mode == "L" else image.convert("L")
         small = cv2.resize(np.asarray(gray), SIZE, interpolation=cv2.INTER_AREA)

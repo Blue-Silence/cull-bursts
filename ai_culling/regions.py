@@ -11,6 +11,7 @@ from zipfile import BadZipFile, ZipFile
 from PIL import Image, ImageOps
 
 from .manifest import Bursts
+from .photos import open_photo
 from .polygons import raster_polygon
 from .rankings import normalized_weights
 
@@ -359,10 +360,10 @@ def _read_frame(
     source = (root / name).resolve(strict=True)
     if not source.is_relative_to(root):
         raise ValueError("路径指向照片根目录之外")
-    with Image.open(source, formats=["JPEG"]) as image:
+    with open_photo(source) as image:
         original_size = image.size
         orientation = image.getexif().get(274, 1)
-        profile = image.info.get("icc_profile") if image.mode == "RGB" else None
+        profile = image.info.get("icc_profile") if image.mode in ("RGB", "RGBA") else None
         ImageOps.exif_transpose(image, in_place=True)
         oriented_size = image.size
         masks = build_region_masks(regions, oriented_size, padding=padding)

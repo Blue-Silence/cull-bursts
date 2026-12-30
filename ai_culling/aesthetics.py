@@ -1,10 +1,10 @@
-"""First-pass aesthetic judgments, keyed by original relative JPEG path."""
+"""First-pass aesthetic judgments, keyed by original relative photo path."""
 
 import json
 from collections.abc import Iterable
 from pathlib import Path
 
-from .manifest import relative_jpeg
+from .manifest import relative_photo
 
 DEFAULT_FILE = "aesthetics.json"
 
@@ -12,7 +12,7 @@ DEFAULT_FILE = "aesthetics.json"
 def write_template(path: Path, names: Iterable[str]) -> None:
     """One editable entry per source, even when a hand-edited list repeats it."""
     frames = [{"source": name, "aesthetic_score": None, "aesthetic_reason": ""}
-              for name in dict.fromkeys(map(relative_jpeg, names))]
+              for name in dict.fromkeys(map(relative_photo, names))]
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump({"frames": frames}, stream, ensure_ascii=False, indent=2)
@@ -40,7 +40,7 @@ def read_reviews(root: Path, path: Path | None = None) -> dict[str, dict]:
         if (not isinstance(row, dict) or not isinstance(row.get("source"), str)
                 or "aesthetic_score" not in row):
             raise ValueError(f"美学评分第 {index} 条需要 source 和 aesthetic_score")
-        name = relative_jpeg(row["source"])
+        name = relative_photo(row["source"])
         if name in reviews:
             raise ValueError(f"美学评分的原片路径重复：{name}")
         validate_review(row)

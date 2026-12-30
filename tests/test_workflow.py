@@ -77,6 +77,44 @@ class WorkflowTests(unittest.TestCase):
                 ])
             save(part["request"], request)
 
+    def test_original_names_collisions_across_subfolders_and_rework(self):
+        names = ["A/DSC_1234.JPG", "B/DSC_1234.JPG", "DSC_1234__2.JPG", "丁.jpeg"]
+        for name in names[:3]:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes((self.root / self.names[0]).read_bytes())
+        self.start([names], "--no-subject-split")
+        plan = self.cli("next")
+        self.assertTrue(Path(plan["parts"][0]["frames"][0]["preview"]).name.startswith("0001_"))
+        self.annotate(plan)
+        for args in ((), ("--replace",)):
+            result = self.cli("submit", "--group", 1, *args)
+            label = result["exported"][0]["group_name"]
+            self.assertEqual(self.cli("finalize")["state"], "complete")
+            report = read(self.output / "manifest_0001.json")
+            self.assertEqual(report["filename_mode"], "source")
+            expected = ["DSC_1234.JPG", "DSC_1234__3.JPG", "DSC_1234__2.JPG", "丁.jpeg"]
+            self.assertEqual([f["preview"] for f in report["frames"]], [f"{label}/{n}" for n in expected])
+            self.assertEqual([f["source"] for f in report["frames"]], names)
+            self.assertEqual({p.name for p in (self.output / label).iterdir()}, set(expected))
+
+    def test_finalize_existing_indexed_release_without_renaming_it(self):
+        self.start([["丁.jpeg"]])
+        self.annotate(self.cli("next"))
+        submission = self.cli("submit", "--group", 1)
+        path = Path(submission["accepted"]) / "manifest_0001.json"
+        manifest = read(path)
+        manifest.pop("filename_mode")
+        frame = manifest["frames"][0]
+        photo = self.output / frame["preview"]
+        old = photo.with_name("0001_丁.jpg")
+        photo.rename(old)
+        frame["preview"] = old.relative_to(self.output).as_posix()
+        save(path, manifest)
+        self.assertEqual(self.cli("finalize")["state"], "complete")
+        self.assertTrue(old.is_file())
+        self.assertFalse(photo.exists())
+
     def test_scan_and_resume_after_agent_and_subject_splits(self):
         source_bytes = [(self.root / name).read_bytes() for name in self.names]
         start = self.cli("init", "--max-interval", "0.5", "--max-frames", 3,

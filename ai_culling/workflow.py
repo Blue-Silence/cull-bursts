@@ -15,7 +15,7 @@ from .archives import new_folder, write_image_folder
 from .bursts import scan_photos
 from .final_groups import write_final_index
 from .manifest import Bursts, group_name, new_batch_id, read_batch_id, read_bursts, write_bursts
-from .previews import DEFAULT_MAX_SIDE, get_burst_previews
+from .previews import DEFAULT_MAX_SIDE, get_burst_previews, review_filenames
 from .region_previews import write_final_previews, write_region_previews
 from .regions import group_regions, read_region_request
 from .segmentation import plan_regions, write_masks
@@ -427,6 +427,12 @@ class Workflow:
                     or report["batch_id"] != self.batch or manifest["batch_id"] != self.batch
                     or not manifest["full_resolution"] or manifest["count"] != len(part)):
                 raise ValueError(f"第 {number} 段评分或图片索引不完整")
+            mode = manifest.get("filename_mode", "indexed")
+            if mode not in ("source", "indexed"):
+                raise ValueError("未知的评分图命名方式")
+            filenames = review_filenames(
+                ((row["group_name"], row["source"]) for row in report["frames"]), self.config["format"]
+            )
             for i, (name, score, frame) in enumerate(zip(part, report["frames"], manifest["frames"],
                                                           strict=True), 1):
                 item, source = next(expected, ({}, None))
@@ -437,8 +443,11 @@ class Workflow:
                     raise ValueError(f"评分图与分组不符：{name}")
                 label = group_name(self.batch, item["final_group_id"], item.get("version", 0),
                                    item.get("piece", 0))
-                ext = "png" if self.config["format"].lower() == "png" else "jpg"
-                relative = f"{label}/{i:04d}_{Path(name).stem}.{ext}"
+                filename = next(filenames)
+                if mode == "indexed":  # Existing releases used the frame index and normalized suffix.
+                    ext = "png" if self.config["format"].lower() == "png" else "jpg"
+                    filename = f"{i:04d}_{Path(name).stem}.{ext}"
+                relative = f"{label}/{filename}"
                 photo = output / relative
                 if (label != item["group_name"] or frame["preview"] != relative or not photo.is_file()
                         or photo.stat().st_size != frame["bytes"] or frame["bytes"] <= 0):

@@ -85,7 +85,7 @@ class FinalGroupsTests(unittest.TestCase):
         self.assertEqual(sorted(d.name for d in self.dest.iterdir() if d.is_dir()),
                          [ordered[0], ordered[1], ordered[3]])
         for label, photos in zip((ordered[0], ordered[1], ordered[3]),
-                                 (["0001_a.jpg"], ["0002_b.jpg"], ["0001_d.jpg", "0002_e.jpg"]), strict=True):
+                                 (["a.jpg"], ["b.jpg"], ["d.jpg", "e.jpg"]), strict=True):
             self.assertEqual(sorted(p.name for p in (self.dest / label).iterdir()), photos)
         self.cli(finalize, *args, code=1)
         for i, ids in ((1, [1, 2]), (3, [4, 4])):

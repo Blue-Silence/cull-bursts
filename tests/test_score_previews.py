@@ -172,16 +172,16 @@ class ScorePreviewTests(unittest.TestCase):
             code, _, err = self.run_cli(score, "--previews", output, "--format", "png")
         self.assertEqual(code, 0, err)
         self.assertEqual(original, src.read_bytes())
-        self.assertEqual(sorted(p.name for p in output.iterdir()), ["0003_c.png", "manifest.json"])
+        self.assertEqual(sorted(p.name for p in output.iterdir()), ["c.png", "manifest.json"])
         manifest = json.loads((output / "manifest.json").read_bytes())
         self.assertEqual(manifest["format"], "PNG")
         self.assertNotIn("jpeg_quality", manifest)
         default = self.base / "jpeg"
         self.assertEqual(self.run_cli(score, "--previews", default)[0], 0)
-        with Image.open(src) as source, Image.open(output / "0003_c.png") as result:
+        with Image.open(src) as source, Image.open(output / "c.png") as result:
             native = ImageOps.exif_transpose(source)
             self.assertEqual(result.format, "PNG")
-            with Image.open(default / "0003_c.jpg") as jpeg:
+            with Image.open(default / "c.jpg") as jpeg:
                 self.assertEqual(jpeg.format, "JPEG")
                 self.assertEqual(jpeg.size, result.size)
                 self.assertEqual(jpeg.info["icc_profile"], result.info["icc_profile"])
@@ -210,7 +210,7 @@ class ScorePreviewTests(unittest.TestCase):
         self.assertIn("--format png", error)
         self.assertFalse(self.out.exists())
         self.assertEqual(self.run_cli(render, *args, "--format", "png")[0], 0)
-        with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("0003_c.png"))) as image:
+        with ZipFile(self.out) as z, Image.open(io.BytesIO(z.read("c.png"))) as image:
             payload = json.loads(image.getexif().get_ifd(34665)[37510][8:])
             self.assertEqual(payload["aesthetic_reason"], reason)
 

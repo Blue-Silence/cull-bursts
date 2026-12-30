@@ -1,19 +1,49 @@
 """Upright thumbnails and full-resolution review copies in edited list order."""
 
 import io
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from itertools import count
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
 from .archives import write_image_zip
 from .manifest import Bursts
-from .photos import open_photo
+from .photos import PHOTO_FORMATS, open_photo
 
 DEFAULT_MAX_SIDE = 1536
 REVIEW_QUALITY = 100
 THUMBNAIL_QUALITY = 90
+
+
+def review_filenames(frames: Iterable[tuple[str, str]], fmt: str) -> Iterator[str]:
+    """Keep basenames per output folder, reserving real names before handling collisions."""
+    fmt = fmt.upper()
+    targets = []
+    owners = {}
+    for i, (folder, source) in enumerate(frames):
+        path = Path(source)
+        converted = PHOTO_FORMATS.get(path.suffix.lower()) != fmt
+        if converted:
+            path = path.with_suffix(".png" if fmt == "PNG" else ".jpg")
+        key = (folder, path.name.casefold())
+        # Give the original spelling priority over a converted file of the same stem.
+        if key not in owners or (not converted and owners[key][0]):
+            owners[key] = (converted, i)
+        targets.append((key, path))
+    reserved = set(owners)
+    for i, (key, path) in enumerate(targets):
+        if owners[key][1] == i:
+            yield path.name
+            continue
+        for n in count(2):
+            name = f"{path.stem}__{n}{path.suffix}"
+            candidate = (key[0], name.casefold())
+            if candidate not in reserved:
+                reserved.add(candidate)
+                yield name
+                break
 
 
 @dataclass(frozen=True)
@@ -25,6 +55,7 @@ class Preview:
     preview_size: tuple[int, int]
     data: bytes = field(repr=False)
     format: str = "JPEG"
+    review_name: str | None = None
 
     @property
     def jpeg(self) -> bytes:
@@ -35,6 +66,8 @@ class Preview:
 
     @property
     def filename(self) -> str:
+        if self.review_name is not None:
+            return self.review_name
         ext = "png" if self.format == "PNG" else "jpg"
         return f"{self.index:04d}_{Path(self.source).stem}.{ext}"
 
@@ -80,7 +113,7 @@ def load_preview(root: Path, name: str, max_side: int | None) -> tuple[Image.Ima
 
 def encode_preview(
     image: Image.Image, name: str, index: int, original_size: tuple[int, int], orientation: int,
-    *, score_exif: bytes | None = None, preview_format: str = "JPEG",
+    *, score_exif: bytes | None = None, preview_format: str = "JPEG", review_name: str | None = None,
 ) -> Preview:
     data = io.BytesIO()
     fmt = preview_format.upper()
@@ -96,7 +129,7 @@ def encode_preview(
         image.save(data, "JPEG", quality=quality, subsampling=0, exif=exif, icc_profile=profile)
     else:
         raise ValueError("图片格式须为 JPEG 或 PNG")
-    return Preview(index, name, original_size, orientation, image.size, data.getvalue(), fmt)
+    return Preview(index, name, original_size, orientation, image.size, data.getvalue(), fmt, review_name)
 
 
 def get_burst_previews(

@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .archives import new_folder, write_image_folder, write_image_zip
 from .manifest import Bursts, group_name
 from .previews import (DEFAULT_MAX_SIDE, REVIEW_QUALITY, THUMBNAIL_QUALITY,
-                       Preview, encode_preview, load_preview)
+                       Preview, encode_preview, load_preview, review_filenames)
 from .rankings import with_rankings
 from .regions import Box, Size, group_regions, prepare_regions
 from .score_exif import score_exif
@@ -122,11 +122,17 @@ def get_region_previews(
 
 def _render_previews(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict],
-    max_side: int | None, scores: dict | None, preview_format: str,
+    max_side: int | None, scores: dict | None, preview_format: str, *, grouped: bool = False,
 ) -> Iterator[tuple[Preview, list[dict]]]:
     items = list(group_regions(groups, burst_id, regions))
+    names = None
     if scores is not None:
         ranked = ranked_frames(scores, burst_id, items)
+        if max_side is None:
+            names = review_filenames(
+                ((ranked[i]["group_name"] if grouped else "", src) for i, src, _ in items),
+                preview_format,
+            )
     elif max_side is None:
         max_side = DEFAULT_MAX_SIDE
     for index, name, requests in items:
@@ -154,7 +160,8 @@ def _render_previews(
                 if max_side is None:
                     exif = score_exif(scores, ranked[index], records, burst_size)
             preview = encode_preview(image, name, index, size, orientation,
-                                     score_exif=exif, preview_format=preview_format)
+                                     score_exif=exif, preview_format=preview_format,
+                                     review_name=next(names) if names is not None else None)
             del image, details
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
             raise ValueError(f"第 {burst_id} 组第 {index} 张 {name}：{error}") from error
@@ -164,14 +171,18 @@ def _render_previews(
 def _preview_entries(
     root: Path, groups: Bursts, burst_id: int, regions: list[dict],
     max_side: int | None, scores: dict | None, key_weights: dict | None, preview_format: str,
+    *, grouped: bool = False,
 ) -> tuple[dict, Iterator[tuple[str, bytes, dict]]]:
     if max_side is None and scores is None:
         max_side = DEFAULT_MAX_SIDE
     if scores is not None:
         scores = with_rankings(scores, key_weights)
-    items = _render_previews(root, groups, burst_id, regions, max_side, scores, preview_format)
+    items = _render_previews(root, groups, burst_id, regions, max_side, scores, preview_format,
+                             grouped=grouped)
     header = {"burst_id": burst_id, "max_side": max_side, "colors": COLORS}
     if scores is not None and 1 <= burst_id <= len(groups):
+        if max_side is None:
+            header["filename_mode"] = "source"
         header.update(metric="tenengrad", rank_scope="requested_frames", burst_size=len(groups[burst_id - 1]),
                       key_weights=scores["key_weights"], key_maxima=scores["key_maxima"],
                       full_resolution=max_side is None, format=preview_format.upper())
@@ -208,7 +219,7 @@ def write_final_previews(
 ) -> int:
     """Route each frame after ranking the whole request, inside a staged batch folder."""
     header, entries = _preview_entries(root, groups, burst_id, regions, max_side, scores,
-                                       key_weights, preview_format)
+                                       key_weights, preview_format, grouped=True)
     batch = scores["batch_id"]
     frames = []
     for filename, data, info in entries:

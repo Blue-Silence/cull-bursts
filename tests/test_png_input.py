@@ -14,7 +14,7 @@ from ai_culling.aesthetics import write_template
 from ai_culling.bursts import scan_photos
 from ai_culling.crops import get_burst_crops
 from ai_culling.manifest import read_bursts, write_bursts
-from ai_culling.previews import get_burst_previews
+from ai_culling.previews import get_burst_previews, review_filenames
 from ai_culling.region_previews import get_region_previews
 from ai_culling.segmentation import plan_regions, write_masks
 from ai_culling.sharpness import score_burst
@@ -41,6 +41,11 @@ class PngInputTests(unittest.TestCase):
         rotated.save(self.png, exif=exif, icc_profile=b"png-profile")
         self.groups = [[self.png.name, self.jpg.name]]
         self.regions = [{"frame_id": i, "region_id": "body", "box": [20, 10, 310, 210]} for i in (1, 2)]
+
+    def test_full_size_review_names_keep_native_extension_and_handle_conversions(self):
+        frames = [("A", self.png.name), ("A", self.jpg.name), ("B", self.jpg.name)]
+        self.assertEqual(list(review_filenames(frames, "jpeg")), ["鸟__2.jpg", "鸟.JPG", "鸟.JPG"])
+        self.assertEqual(list(review_filenames(frames, "PNG")), ["鸟.PnG", "鸟__2.png", "鸟.png"])
 
     def test_mixed_burst_matches_rgb_samples_and_handles_repeated_stems(self):
         original = self.png.read_bytes()

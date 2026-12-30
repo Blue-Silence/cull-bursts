@@ -84,7 +84,7 @@ for frame in result["frames"]:
 
 - `--list` 指定 GPT 复核后、主体补切前的清单。各组评分报告都应引用这份清单。按清单和原帧顺序汇总补切，报告传入顺序不限。每组最多一份报告。未提供报告的组沿用原分界，未评分帧保留在清单中。运行前请确认所有需要补切的组都已提交。
 - [批次标识](burst-list.md#生成与检查)取自初分清单旁的 `.batch.json`。缺失时沿用报告中的批次，二者都没有时按收尾当天生成新批次。组名由初分日期、三位随机数和最终序号组成，例如 `261230-113-0005`。整批从 `0001` 连续编号。旧版长批次号仍按原值核对，重新汇总时取两位年份和随机数末三位显示。上例中第 1 组拆成两组，原第 4 组顺延至第 5 组。
-- `-o` 指定新的目标目录。每个有评分图的最终组各占一个子目录，里面只放照片，例如 `261230-113-0003/0001_DSC_5513.jpg`。同一输入组拆成两组时会分开保存。只生成有图的目录，未出图的组仍参与编号。
+- `-o` 指定新的目标目录。每个有评分图的最终组各占一个子目录，里面只放照片，例如 `261230-113-0003/DSC_5513.JPG`。同一输入组拆成两组时会分开保存。只生成有图的目录，未出图的组仍参与编号。
 - 目标目录顶层的 `burst_list.txt` 是补切后的清单，`final_groups.json` 按最终顺序列出组名和原片路径。`scores_XXXX.json` 和 `manifest_XXXX.json` 的文件编号保留输入组号，方便复用原请求。图片索引中的 `preview` 为相对于目标目录的路径。每帧的 `group_name`、`final_group_id` 和 `final_group_size` 分别表示最终组名、序号和张数。原评分、原清单与照片不变。
 - `--previews` 可省略，或传入一个或多个请求 JSON 或蒙版 ZIP。最终组名显示在评分图左上角，同时进入图片索引和全尺寸 JPEG 或 PNG 的 EXIF。可用 `--max-side` 改出无 EXIF 的小图。重新出图时用 `get_region_previews --scores` 读取带组名的报告、**评分时的清单**和原请求，无需重新测量或编号。补图时指定新目录也会按已保存的组名分目录。
 - 单组 `score_sharpness --previews` 供过程复核，尚未分配最终组名。修改分界后请重新汇总整批结果，避免使用旧编号。
@@ -98,6 +98,8 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 .\.venv\Scripts\python.exe -m tools.score_sharpness ..\sample --list ..\archive\2026-12-30\sample-lists\burst_list.txt --request $req --previews ..\sample_score_photos\pair
 ```
 
+- 全尺寸评分图在文件夹和 ZIP 中都保留原文件名。JPEG 转 JPEG 保留 `.JPG`、`.jpeg` 等原后缀及大小写，PNG 同理。仅转换格式时换成 `.jpg` 或 `.png`。不同最终组可有同名照片。
+- 同目录或同一扁平 ZIP 内重名时，优先保留无需转格式的原名，其次按清单先后，其他文件加 `__2`、`__3` 等后缀，跳过已占用的名称。以 `manifest*.json` 中的 `source` 和 `preview` 对照原片与结果。缩略图和裁切图仍带帧号。
 - 传入无扩展名的新目录，可直接逐张对比。也可指定 `.zip` 文件。只加 `--previews` 而不传路径时，有 `-o report.json` 则生成同目录的 `report.previews.zip`，否则生成照片根目录旁的 `<目录名>_score_previews/burst_XXXX.zip`。不会覆盖已有文件或目录。
 - `score_sharpness --previews`、`finalize_groups --previews` 和 `get_region_previews --scores` 统一支持 `--format jpeg`（默认）和 `--format png`。Python 调用使用 `preview_format="PNG"` 选择无损输出。图片索引记录 `format`，JPEG 还记录 `jpeg_quality` 和 `jpeg_subsampling`。
 - JPEG 质量 100 仍有损。四张 8256 × 5504 的实拍评分图合计 166.04 MiB，同批 PNG 为 274.07 MiB。评分计算在导出前已完成，切换格式不改变分数或排名。
@@ -128,7 +130,7 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 import json
 from PIL import Image, ExifTags
 
-with Image.open("../sample_grouped_jpeg/261230-113-0003/0001_DSC_5513.jpg") as image:
+with Image.open("../review_final/261230-113-0003/DSC_5513.JPG") as image:
     exif = image.getexif()
     print(exif[ExifTags.Base.ImageDescription])
     comment = exif.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.UserComment]

@@ -140,6 +140,7 @@ $photos = '..\sample'
 ## 项目资料
 
 - [题材索引与维护约定](spec/README.md) · 新增题材或更新摄影经验通常只需维护 `spec/`
+- [SAM 3.1 输入方案与多边形预处理实验](docs/sam31-input.md)
 - [分组规则及手工编辑](docs/burst-list.md)
 - [示例清单](examples/burst_list.example.txt)
 - [工具开发顺序](tools/README.md)

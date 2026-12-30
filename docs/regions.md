@@ -115,6 +115,8 @@ for frame in get_region_frames(root, groups, **request, padding=2):
 
 ### 用 SAM 3.1 逐张独立分割
 
+对易命名的复杂主体，优先给类别词和粗矩形框。无需额外绘制用于输入预处理的整机多边形。[多边形外围预处理实验](sam31-input.md)记录了保留矩形裁切的依据。分割后的 `exclude` 仍按拍摄意图使用。
+
 GPT 根据缩略图中的拍摄内容，逐个部位选择 Direct 或 AI-assisted。整体区域和重点区域可以独立选择，同一类也能混用。全部使用 Direct 时，直接把原来的 JSON 交给评分或抽查工具。
 
 | 方式 | GPT 提供 | 本地处理 | 适用例子 |

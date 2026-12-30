@@ -4,7 +4,9 @@
 
 ## 直接让 GPT 选片
 
-在本项目使用 [`$cull-bursts`](.agents/skills/cull-bursts/SKILL.md)，告诉 GPT 照片范围、拍摄意图和目标目录。例如在看直升机连拍时可以这样说。
+打开[选片指令模板](examples/codex_prompts.md)，选择新建、指定参数、续跑、试跑或返工，复制到 Codex 对话框。按默认设置新建任务只需替换照片目录。
+
+也可以直接用 [`$cull-bursts`](.agents/skills/cull-bursts/SKILL.md) 说明拍摄意图。例如拍摄直升机时可以这样说。
 
 > 用 $cull-bursts 处理我指定的这个目录。全机照注意旋翼完整和动态感，比较机身上适合判断清晰度的细节。按最终组保存评分图。
 

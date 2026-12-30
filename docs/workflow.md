@@ -1,8 +1,10 @@
 # 让 GPT 逐组完成选片
 
-在仓库根目录把照片范围、拍摄意图和输出要求交给 [cull-bursts](../.agents/skills/cull-bursts/SKILL.md)。可以这样发起任务。
+直接在 Codex 对话框中操作时，可复制[选片指令模板](../examples/codex_prompts.md)。新建任务填写照片目录，续跑和返工填写 `.culling` 任务目录。
 
-> 用 $cull-bursts 处理指定的直升机连拍，按现有清单继续。全机照要注意桨尖是否完整，重点比较能识别机身身份的细节。按最终组导出评分照片。
+已有手工分组清单时，可以这样让 [cull-bursts](../.agents/skills/cull-bursts/SKILL.md) 新建任务。
+
+> 用 $cull-bursts 为 `D:\Photos\flight` 新建任务，沿用 `D:\Photos\burst_list.txt` 的初始分组。全机照要注意桨尖是否完整，重点比较能识别机身身份的细节。按最终组导出评分照片。
 
 GPT 负责看独立缩略图、补切、写美学分和选区。命令行只执行本地处理，不调用云端 API。原片保持只读。Direct 模式使用项目现有依赖。每个初始组提交成功就能在目标目录下查看该组的全分辨率评分照片。处理后续组时，已发布的照片可以继续打开和比较。
 

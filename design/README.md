@@ -27,6 +27,7 @@
 | [002 · SAM 输入](decisions/002-sam-input.md) | 类别文字与矩形定位，暂缓多边形外围预处理 |
 | [003 · 跨帧定位](decisions/003-feature-localization.md) | 按主体估计搜索位置，逐个特征局部匹配 |
 | [004 · 主参考选择](decisions/004-single-reference.md) | 单参考优先，邻帧只救一次，避免连续传播 |
+| [005 · 主体锐度预评分](decisions/005-reference-prescore.md) | 每段只推荐最锐一帧，允许 Agent 换帧，复用主体蒙版 |
 
 [验证记录](validation.md)按输入、清单版本与实验目的整理。第 58 组回放、整批试跑和合成数据测试回答的问题不同。
 

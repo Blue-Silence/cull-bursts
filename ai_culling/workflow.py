@@ -27,12 +27,14 @@ from .workflow_drafts import read_draft
 from .workflow_exports import (assign_names, check_owner, keep_boundaries, load as _load, publish_folders,
                                recover, replace_json, save as _save, task_lock)
 from .workflow_keys import Located, prepare_keys
+from .workflow_reference import recommend, resolve_masks
 
 
 _ANNOTATION_GUIDANCE = (
     "Agent 必须逐张打开 preview，依据本帧独立标注所有位置和边界，包括 SAM 粗框与点、"
-    "裁切框、Direct 选区和排除区。多帧分段中有稳定可比的特征时，选一张清晰、特征完整、姿态有代表性的主参考帧，条件相近时优先靠近中间。"
-    "用 locate_keys.reference_frame_id 指定段内帧号（从 1 开始），仅在主参考帧标注待定位的 Key。"
+    '裁切框、Direct 选区和排除区。多帧段有稳定特征时，首轮提交逐帧 General、Exclude 和 locate_keys: {"subject":"主体ID"}。'
+    "key_reference 每段只推荐主体最锐的一张，默认用它，遮挡或姿态不合适时自行看图另选。"
+    "第二轮用 locate_keys.reference_frame_id 指定实际段内帧号（从 1 开始），补 keys 和权重，仅在主参考帧标注待定位的 Key。"
     "优先用 frames 按完整 source 分 general、key、exclude 填写 ID 和形状，用本帧预览坐标。"
     "保证精度后优先选参数少的形状，polygon 可用扁平坐标，排除区细画与保留结构的交界。"
     "可复用语义、特征定义、ID 和权重。"
@@ -268,7 +270,7 @@ class Workflow:
                         key_weights=request.get("key_weights"))
 
     def _score(
-        self, folder: Path, groups: Bursts, number: int, path: Path,
+        self, folder: Path, work: Path, groups: Bursts, number: int, path: Path,
         checkpoint: Path | None, check: bool, cuts: set[int], located: Located | None = None,
         draft: dict | None = None,
     ) -> tuple[str, dict]:
@@ -293,7 +295,9 @@ class Workflow:
             if suffix != ".json":
                 raise ValueError("含 sam31 提示的请求请使用 JSON")
             saved = saved.with_suffix(".zip")
-            self._segment(saved, groups, request, checkpoint)
+            list(group_regions(groups, **request, allow_sam31=True))
+            resolve_masks(saved, work, groups[number - 1], request, checkpoint,
+                          lambda dest, req: self._segment(dest, groups, req, checkpoint))
             request = read_region_request(saved)
         covered = {i for i, _, _ in group_regions(groups, **request)}
         missing = sorted(set(range(1, len(groups[number - 1]) + 1)) - covered)
@@ -340,6 +344,24 @@ class Workflow:
             raise ValueError("每一段需要单独一份区域请求，请按 next 返回的顺序提交")
         drafts = {n: read_draft(p, n, groups[n - 1], work / "thumbnails")
                   for n, p in zip(numbers, requests, strict=True) if p.suffix.lower() == ".json"}
+
+        def segment(destination, request):
+            self._segment(destination, groups, request, checkpoint)
+
+        # A subject-only D rule requests one template image. Stop the whole group before D or export.
+        references = []
+        for number, draft in drafts.items():
+            rule = draft.get("locate_keys")
+            if isinstance(rule, dict) and set(rule) == {"subject"}:
+                reference = recommend(self.root, work, groups, draft, checkpoint, segment)
+                references.append({**reference, "request": str(requests[number - numbers.start])})
+        if references:
+            self._verify(names)
+            return {**state, "state": "key_reference", "group": group, "references": references,
+                    "action": ("逐段打开推荐的 preview。默认采用该帧，关键部位遮挡、缺失或姿态不合适时"
+                               "可自主查看本段其他帧另选。仅在实际主参考帧独立标注待定位的 Direct Key，"
+                               "在原草稿补 key_weights、locate_keys.keys 和实际 reference_frame_id，"
+                               "保留 General 与 Exclude，按原参数重新 submit。")}
         first = drafts.get(numbers.start)
         if group > 1 and not confirm_keys and first and "locate_keys" not in first:
             prior = self.done[group - 2]
@@ -359,9 +381,7 @@ class Workflow:
         locations, reviews = {}, []
         for number, draft in drafts.items():
             if "locate_keys" in draft:
-                locations[number], review = prepare_keys(
-                    work, groups, number, draft, checkpoint,
-                    lambda dest, req: self._segment(dest, groups, req, checkpoint))
+                locations[number], review = prepare_keys(work, groups, number, draft, checkpoint, segment)
                 if review:
                     reviews.append(review)
         if reviews:
@@ -386,7 +406,7 @@ class Workflow:
             for number, path in zip(numbers, requests, strict=True):
                 stop = start + len(groups[number - 1])
                 cuts = {pos - start for pos in boundaries if start < pos < stop}
-                filename, summary = self._score(folder, groups, number, path, checkpoint, check or hold,
+                filename, summary = self._score(folder, work, groups, number, path, checkpoint, check or hold,
                                                 cuts, locations.get(number), drafts.get(number))
                 start = stop
                 files.append(filename)

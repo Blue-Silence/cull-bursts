@@ -10,6 +10,10 @@
 
 按全部有效选区的外接窗取样，向外留 $\lfloor11/2\rfloor+1=6$ 个像素，覆盖最长的方向均值核和 Sobel 半径。碰到图像边界使用 `BORDER_REFLECT`。滤波结果用 32 位浮点。每个方向的响应一次供所有并集和部位统计，避免逐框重复滤波。
 
+## 标注 Key 前的预评分
+
+[`subject_tenengrad`](../ai_culling/sharpness.py)仅对 `locate_keys.subject` 指定的同名 General 扣除本帧 Exclude，在原始像素上计算下述 Tenengrad。3 × 3 Sobel 只需在取样窗外多读 1 像素。它不读取其他 General 或 Key，不计算拉普拉斯与 Reblur，也不分组、归一化或打分排名。正式评分按包含 Key 的有效并集另算，仍保留原滤波窗口。见[主参考决策](decisions/005-reference-prescore.md)。
+
 ## 三项测量
 
 设 $I$ 为灰度图，$M$ 为某项统计的有效像素集合，$D_x,D_y$ 为 3 × 3 Sobel 算子。

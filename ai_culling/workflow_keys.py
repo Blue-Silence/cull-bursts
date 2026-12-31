@@ -1,6 +1,5 @@
 """Workflow handoff for D. A review file contains only unresolved frame/key pairs."""
 
-import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +10,7 @@ from .key_locator import locate_keys, validate_rule
 from .polygons import normalize_rings
 from .regions import TEMPLATE_KEYS, group_regions, read_region_request, raster_regions
 from .workflow_exports import load, save
+from .workflow_reference import cache_digest, checkpoint_id, reference_file, resolve_masks
 
 
 @dataclass
@@ -31,6 +31,8 @@ class Located:
         reference = report["reference"]
         rescued = [r for r in report["retries"] if not r["retry_error"]]
         info.update(reference=reference, retried=len(report["retries"]), rescued=len(rescued))
+        if "recommendation" in report:
+            info["recommendation"] = report["recommendation"]
         rows = {}
         for frame in scores["frames"]:
             n = frame["frame_id"]
@@ -98,25 +100,18 @@ def prepare_keys(work, groups, number, request, checkpoint, segment):
         raise ValueError("定位需要每个区域的 source")
     names = groups[number-1]
     sam = any("sam31" in r for r in draft["regions"])
-    weights = None
-    if sam and checkpoint:
-        weights = [str(checkpoint.resolve())]
-        if checkpoint.is_file():
-            stat = checkpoint.stat()
-            weights.extend((stat.st_size, stat.st_mtime_ns))
+    weights = checkpoint_id(checkpoint) if sam else None
     # A pre-upgrade review can finish with its original cached results. Never
     # silently pick one of the endpoints for a new request.
     legacy = isinstance(rule, dict) and set(rule) == {"subject", "keys"}
-    data = json.dumps(["D1" if legacy else "D2", names, request, weights],
-                      ensure_ascii=False, sort_keys=True, allow_nan=False)
-    digest = hashlib.sha256(data.encode("utf-8")).hexdigest()[:24]
+    digest = cache_digest("D1" if legacy else "D2", names, request, weights)
     cache = work / f"keys_{number:04d}_{digest}"
     if not cache.exists():
         validate_rule(draft, names, rule)
         with new_folder(cache) as temp:
             resolved = draft
             if sam:
-                segment(temp / "masks.zip", draft)
+                resolve_masks(temp / "masks.zip", work, names, draft, checkpoint, segment)
                 resolved = read_region_request(temp / "masks.zip")
             report = locate_keys(resolved, names, work / "thumbnails", rule)
             save(temp / "matches.json", report)
@@ -126,6 +121,9 @@ def prepare_keys(work, groups, number, request, checkpoint, segment):
                     for row in report["review"]
                 ])
     report = load(cache / "matches.json")
+    recommendation = reference_file(work, names, request, checkpoint)
+    if recommendation.exists():
+        report["recommendation"] = load(recommendation)
     additions = report["located"].copy()
     if report["review"]:
         path = cache / "review.json"

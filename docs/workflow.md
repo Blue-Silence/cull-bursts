@@ -38,7 +38,7 @@ $out = '..\flight_score_photos'
 & $py -X utf8 -m tools.workflow next $task
 ```
 
-命令成功时标准输出为 JSON。状态为 `review` 时继续审阅，`pending` 时处理待发布快照，`ready` 时所有照片已导出，`complete` 表示最新清单也已汇总。`next` 仅准备当组，可重复运行。任务中途停止后，从 `status`、`next` 恢复即可。扫描异常保存在任务 `task.json` 的 `notes` 中。
+命令成功时标准输出为 JSON。状态为 `review` 时继续审阅，`pending` 时处理待发布快照，`ready` 时所有照片已导出，`complete` 表示最新清单也已汇总。`next` 仅准备当组，可重复运行。`submit` 还可能返回 `key_reference`（确认主参考并标注 Key）或 `key_review`（逐项补标），两者均为本次响应，不会推进发布状态。任务中途停止后，从 `status`、`next` 恢复即可。扫描异常保存在任务 `task.json` 的 `notes` 中。
 
 | `next` 字段 | 操作 |
 | --- | --- |
@@ -67,9 +67,10 @@ $out = '..\flight_score_photos'
 
 1. 逐张看独立缩略图，辨认主角和拍摄意图。补切和评分前，按[题材索引](../spec/README.md)主动读取通用原则、大类通则及适用的专篇。同批复用已读内容，题材变化时补读。没有专篇时使用已有层级和画面证据。用户指定的意图和偏好始终优先。
 2. 结合完整画面判断哪些变化值得独立保留，按需插入分界，重跑 `next`。再按[美学评分](aesthetics.md)记录画面优缺点。运动、背景和虚化即使不适合测锐度也会影响美学评价。
-3. 区分完整主体与适合测量的像素。沿主体寻找有拍摄价值、跨帧可比的[有效细节](../spec/general.md#有效细节原则)，不限于 Spec 所列特征。按[信息独立性](../spec/general.md#信息独立性原则)和空间分布保留可比部位，合并前确认线索确实重复。每段[按拍摄意图分配权重](../spec/general.md#按拍摄意图分配权重)，主次分明时用整数拉开比例，示例区间仅供参考。同一轮按需在本帧 `exclude` 中填写 Direct 形状（标准请求使用 `region_type: "exclude"`）。排除区对该帧所有 General 和 Key 生效，主体补切只取扣除后的 General。无需为运动部件单独推理。
-4. 提交前按[通用自检](../spec/general.md#按组自检选区)和相应题材规范，每个初始组在已看过的缩略图中选 1 张代表帧，有明显变化再选 1 张风险帧。按段核对归一化后核心与辅助特征的合计占比，检查漏选、同一局部重复加权、背景混入和固定结构误删。发现异常才扩大到相关帧。抽查不能替代首轮逐帧独立标注，也不能替代对 D 失败项的逐项复核。
-5. 对复杂分割、遮挡及旧标注用 `submit --hold` 审核。对照同一批抽查帧检查实际选区及主体补切原因，必要时修改草稿重交。续跑遇到已准备的旧版本，先核对它是否符合当前意图，再决定发布或修订。
+3. 区分完整主体与适合测量的像素。沿主体寻找有拍摄价值、跨帧可比的[有效细节](../spec/general.md#有效细节原则)，不限于 Spec 所列特征。按[信息独立性](../spec/general.md#信息独立性原则)和空间分布保留可比部位，合并前确认线索确实重复。每段[按拍摄意图分配权重](../spec/general.md#按拍摄意图分配权重)，主次分明时用整数拉开比例，示例区间仅供参考。首轮按需在本帧 `exclude` 中填写 Direct 形状（标准请求使用 `region_type: "exclude"`）。排除区对该帧所有 General 和 Key 生效，主体补切只取扣除后的 General。无需为运动部件单独推理。
+4. 有稳定跨帧部位时，按[单参考定位与复核](#单参考定位与复核)先交主体和排除区，查看每段推荐的唯一主参考图，核实或换帧再标注 Key。
+5. 最终提交前按[通用自检](../spec/general.md#按组自检选区)和相应题材规范，每个初始组在已看过的缩略图中选 1 张代表帧，有明显变化再选 1 张风险帧。按段核对归一化后核心与辅助特征的合计占比，检查漏选、同一局部重复加权、背景混入和固定结构误删。发现异常才扩大到相关帧。抽查不能替代首轮逐帧独立标注，也不能替代对 D 失败项的逐项复核。
+6. 对复杂分割、遮挡及旧标注用 `submit --hold` 审核。对照同一批抽查帧检查实际选区及主体补切原因，必要时修改草稿重交。续跑遇到已准备的旧版本，先核对它是否符合当前意图，再决定发布或修订。
 
 Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求、蒙版和评分不会因 Spec 更新而改变。排除区可与 Direct 或 SAM 混用，详见[主体与锐度的范围](regions.md#主体与锐度的范围)。
 
@@ -79,7 +80,7 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 & $py -X utf8 -m tools.workflow submit $task --group 1
 ```
 
-默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，Agent 选片不填 `track_to`。SAM 只在同一个 `Workflow` 实例内按权重路径复用，每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名、EXIF 和 XMP。
+默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，Agent 选片不填 `track_to`。SAM 模型实例只在同一个 `Workflow` 内按权重路径复用。两轮提交之间可直接复用已落盘的主体蒙版。实际推理时每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名、EXIF 和 XMP。
 
 ### 紧凑标注
 
@@ -107,7 +108,24 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 
 ### 单参考定位与复核
 
-同一主体连续可见且有稳定特征时，默认使用 D。Agent 逐张看过照片，完成手工补切后，**在每段内自主选择一张清晰、重要特征可见、姿态有代表性的主参考帧**。条件相近时优先靠近序列中间，允许选首张或末张。不能按固定序号选，也无需预先运行锐度评分。参考身份不加分。
+同一主体连续可见且有稳定特征时，默认两轮提交，使用 D。两轮均提交整个初始组，保持同一组号、请求路径、模型路径以及 `--hold`、`--replace` 等参数。
+
+**第一轮选主参考。** 逐张看片、美学记录和手工补切后，按段逐帧填同名 General 和必要的 Exclude。多帧段在草稿顶层只给 `locate_keys` 的 `subject`，暂不写 Key、权重或参考帧号。未声明 `locate_keys` 的段视为显式标注，可能直接发布。单张和无需 D 的段按原方式一次写完。
+
+```json
+{
+  "locate_keys": {"subject": "body"},
+  "frames": {
+    "A.JPG": {"general": {"body": {"sam31": {"text": "helicopter", "box": [100,210,1420,840]}}}},
+    "B.JPG": {"general": {"body": {"sam31": {"text": "helicopter", "box": [121,201,1447,826]}}}},
+    "C.JPG": {"general": {"body": {"sam31": {"text": "helicopter", "box": [108,217,1432,855]}}}}
+  }
+}
+```
+
+运行 `submit`。若至少一段需要推荐，返回 `state: key_reference`。每个待标段在 `references` 中只有一项，含 `burst_id`、`request`、`subject`、`frame_id`、`source`、`preview`、`preview_size` 和 `tenengrad`。用指定 General 扣除排除区后在转正原片上测量。取段内最高值，完全并列时选更靠近时间中点的一张，再同距取较早帧。整组停在正式定位、评分与发布之前，不生成待发布版本。中断后重交同一草稿即可取回推荐。
+
+**第二轮标注特征。** 默认只查看每段推荐的这一张。若有遮挡、关键图案缺失或姿态不合适，可自行按 `next` 的同段预览另选任意帧。独立打开实际参考图，在原请求中保留主体与排除区，补上特征、权重和完整定位规则后重新 `submit`。若调整了主体或排除区，先重交修订后的首轮稿。更换参考帧或修订排除区时，未变的主体提示可复用同一模型的 SAM 蒙版。参考身份和预评分均不增加最终分数。
 
 在 `workflow submit` 的 JSON 草稿顶层写 `locate_keys`。`reference_frame_id` 取本轮 `next` 返回的段内帧号，从 1 开始。每段至少两帧，每帧独立标注主体和必要的排除区。仅在主参考帧标注要交给 D 的特征。已独立标注的其他帧 Key 始终优先。没有列入 `keys` 的部位不会自动补齐。
 
@@ -134,8 +152,8 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 - 仍未解决时，`submit` 返回 `state: key_review`，整组暂不评分、建立待发布版本或导出。查看 `key_reviews[].review` 的照片、特征、原因与 `preview`。Agent 仅查看目标帧独立重标，不自行添加其他匹配、跟踪或坐标推算步骤。
 - 每个 `review_file` 是只含失败项的 JSON 数组。保留条目顺序、`source`、`frame_id`、`region_id`、`preview_size`，直接在对应条目增加 `"box":[923,522,956,555]`、`polygon`（可带 `holes`）、`circle`、`ellipse`、`stroke` 或 `union`。细节因失焦变糊但部位仍可定位时，看本帧独立补标同一物理部位，沿用段内取样标准和权重。仅在确认该处不可见时增加 `"absent":true`，如实保留缺项。空条目继续等待复核，删除条目不能跳过复核。
 - 只改复核文件，原样再次执行 `submit`（保留 `--checkpoint`、`--hold`、`--replace` 等）。同一草稿、分段与权重的蒙版及定位结果保存在 `work` 下的 `keys_...` 目录。部分填完也可以重交查看剩余项。`key_review` 是本次提交的返回值，进度仍停在原处，重启后可用相同提交找回复核路径。更换主参考帧、调整草稿、补切或更换模型后应按新结果复核。
-- 通过后，`reports[].key_location` 记录主参考、自动成功总数 `located`（含重试成功）、重试数 `retried`、重试成功数 `rescued` 和最终需复核数 `reviewed`。快照中保存 `key_matches_XXXX.json` 及完整区域请求。每张评分图左上角显示主参考文件名并标出参考帧本身。粉色框对应邻帧重试成功的特征，旁注来源文件名。评分 JSON、图片清单和图片 XMP 的逐帧 `key_location` 保留参考信息与按特征 ID 索引的 `via`，全尺寸 EXIF 摘要同步显示来源。主体补切后仍指向原分段中的真实参考帧。
-- 无 `locate_keys` 的草稿与已有蒙版 ZIP 沿用显式标注。旧双参考草稿若仍有完全匹配的定位缓存，可原样提交完成复核。旧草稿无缓存时须看图选择主参考，填入 `reference_frame_id`，只保留经独立确认的显式特征。既有快照无需重算。
+- 通过后，`reports[].key_location` 在命中首轮推荐时保留 `recommendation`，实际用帧以 `reference` 为准。另记录自动成功总数 `located`（含重试成功）、重试数 `retried`、重试成功数 `rescued` 和最终需复核数 `reviewed`。快照中保存 `key_matches_XXXX.json` 及完整区域请求。每张评分图左上角显示主参考文件名并标出参考帧本身。粉色框对应邻帧重试成功的特征，旁注来源文件名。评分 JSON、图片清单和图片 XMP 的逐帧 `key_location` 保留参考信息与按特征 ID 索引的 `via`，全尺寸 EXIF 摘要同步显示来源。主体补切后仍指向原分段中的真实参考帧。
+- 已选好参考帧并填完定位规则的完整草稿可以直接提交。无 `locate_keys` 的草稿与已有蒙版 ZIP 沿用显式标注。旧双参考草稿若仍有完全匹配的定位缓存，可原样提交完成复核。旧草稿无缓存时须看图选择主参考，填入 `reference_frame_id`，只保留经独立确认的显式特征。既有快照无需重算。
 
 ### 旧草稿偏移提示
 

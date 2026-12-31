@@ -67,7 +67,7 @@ $req = '.\examples\polygon_request.example.json'
 
 ### 在同一次标注中排除运动部位
 
-给每张照片正常指定 General 和 Key，需要排除时在同一 `regions` 数组追加一条或多条 `"region_type": "exclude"`。每条都有本帧唯一的 `region_id`，沿用所有 Direct 形状、孔洞、`union` 和 `preview_size`。排除区不接受 `sam31` 或 `mask`，不分配权重，也不参与部位排名。
+在[两轮标注](workflow.md#单参考定位与复核)中，排除区随主体一起提交，第二轮补 Key 时保留这些区域。使用独立工具或显式选区时，可一次给出完整区域。需要排除时在同一 `regions` 数组追加一条或多条 `"region_type": "exclude"`。每条都有本帧唯一的 `region_id`，沿用所有 Direct 形状、孔洞、`union` 和 `preview_size`。排除区不接受 `sam31` 或 `mask`，不分配权重，也不参与部位排名。
 
 [DSC_5870 完整示例](../examples/sam31_exclude.example.json)在同一帧指定 `sam31.text` 和整机粗框、主尾桨排除多边形及四处 Direct 细节。按[直升机题材](../spec/aviation/helicopter.md)逐张调整排除线。只在会影响取样的交界处细画，远离全部计分区的边缘可简化。留意相邻 Key 和线段圆头。一次请求即可完成。仅用 Direct 时也能排除。
 

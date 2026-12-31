@@ -40,11 +40,34 @@ class _Area:
         return float(std[0, 0]) ** 2
 
 
+def _gradient(gray: np.ndarray, dx: int, dy: int) -> np.ndarray:
+    return cv2.Sobel(gray, cv2.CV_32F, dx, dy, borderType=cv2.BORDER_REFLECT)
+
+
+def subject_tenengrad(root: Path, groups: Bursts, burst_id: int, regions: list[dict]) -> list[dict]:
+    """First pass on the designated General and its exclusions, without any Key spill."""
+    rows = []
+    for frame in get_region_frames(root, groups, burst_id, regions, padding=1):
+        mask = frame.masks.subject_mask()
+        if mask is None:
+            raise ValueError(f"{frame.source} 缺少有效的参考主体")
+        area = _Area((0, 0, *frame.pixels.size), np.asarray(mask))
+        gray = cv2.cvtColor(np.asarray(frame.pixels), cv2.COLOR_RGB2GRAY)
+        energy = 0.0
+        for axis in ((1, 0), (0, 1)):
+            gradient = _gradient(gray, *axis)
+            cv2.multiply(gradient, gradient, dst=gradient)
+            energy += area.mean(gradient)
+            del gradient
+        rows.append(dict(frame_id=frame.index, source=frame.source, tenengrad=energy))
+    return rows
+
+
 def _direction(
     gray: np.ndarray, areas: list[_Area], dx: int, dy: int
 ) -> tuple[list[float], list[float | None]]:
     """Mean squared gradient and fractional gradient loss per area along one axis."""
-    before = cv2.Sobel(gray, cv2.CV_32F, dx, dy, borderType=cv2.BORDER_REFLECT)
+    before = _gradient(gray, dx, dy)
     np.abs(before, out=before)
     squared = cv2.multiply(before, before)
     energy = [area.mean(squared) for area in areas]

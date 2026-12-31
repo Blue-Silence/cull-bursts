@@ -40,7 +40,7 @@ def _parser() -> argparse.ArgumentParser:
                       default="jpeg", help="全尺寸评分照片格式，默认 JPEG 质量 100、4:4:4")
     status = commands.add_parser("status", help="查看进度和下一步")
     review = commands.add_parser("next", help="准备当前组，重复读取可刷新补切后的帧号")
-    submit = commands.add_parser("submit", help="逐组分割、定位、补切、评分并导出，定位失败返回 key_review")
+    submit = commands.add_parser("submit", help="按段推荐最锐主参考 key_reference，补 Key 后再提交定位、评分并导出")
     publish = commands.add_parser("publish", help="发布抽查通过的组或重试导出，不重新分割和评分")
     final = commands.add_parser("finalize", help="校验导出结果并汇总最新清单，不渲染照片")
     for sub in (status, review, submit, publish, final):

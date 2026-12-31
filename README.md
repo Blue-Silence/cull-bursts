@@ -24,6 +24,8 @@ Agent 看过缩略图后会查阅[摄影题材 Spec](spec/README.md)，据此辅
 
 新任务默认在每个最终多张组标记 1 张首选。算上备选累计约 25%，再算次备选累计约 50%，两次均向上取整。可直接说“前两档合计 20%，三档合计 40%”或“只评分”。全部照片照常导出，推荐理由显示在左上角并写入 EXIF 与 XMP。汇总后查看输出根目录的 [`selection_list.txt` 说明](docs/workflow.md#组内推荐)。单张组不推荐。
 
+拿到评分图后，如何在锐度接近的照片里挑选，或多留一张补全细节？参见[摄影师选片经验与建议](docs/culling-tips.md)。
+
 ## Windows 全局使用
 
 `$cull-bursts` 可以从照片目录或其他项目调用。仅维护仓库中的 `.agents\skills\cull-bursts`。准备好下文的主环境后，在本机 PowerShell 执行一次：

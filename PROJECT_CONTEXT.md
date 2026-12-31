@@ -9,6 +9,7 @@
 | 了解技术方案和设计取舍 | [设计索引](design/README.md) → [架构与数据流](design/architecture.md) → 对应模块和决策记录 |
 | 运行或接续选片 | [仓库入口](.agents/skills/cull-bursts/SKILL.md)、[指令模板](examples/codex_prompts.md)、[工作流命令](docs/workflow.md) |
 | 检查工具、环境和示例 | [项目说明](README.md)、[工具索引](tools/README.md)、[示例清单](examples/burst_list.example.txt) |
+| 人工选片后复制 NEF | [CopySelectedNEF 编译与使用](tools/CopySelectedNEF/README.md) · [匹配与校验](design/export.md#人工选片后复制-nef)。独立 Windows 工具，按已选 JPG 查找原片，不参与 RAW 解码或选片调度 |
 | 调整题材判断 | [摄影知识库](spec/README.md)。用户明确的拍摄意图和偏好优先 |
 | 查实拍证据或历史批次 | [验证记录](design/validation.md)。历史组号只对对应清单有效 |
 
@@ -28,6 +29,7 @@
 
 ## 最近验证与下一步
 
+- CopySelectedNEF 已在 PowerShell 7 编译。实拍只读预览中，128 张已选 JPG 在 562 张 NEF 中均有唯一匹配。实际复制、校验、重名跳过和重复运行使用临时样本验证。
 - [第四轮试跑](design/validation.md#第四轮整批选片与交接验证)已用原调度完成 562 张、63 个初始组和 68 个最终组。新调度已验证独立上下文的串行创建，尚待整批实拍验收。下列回放记录描述各自当时的验证范围。
 - [组内推荐实拍回放](design/validation.md#组内推荐与标签避让)覆盖第三轮 4 个初始组、47 张、5 个最终组。默认选出 5 张首选、8 张备选、11 张次备选。复用已确认的模板与原有 SAM 蒙版，尚未在整批新标注上验收。
 - [主参考核对回放](design/validation.md#主参考模板核对)覆盖第三轮 50 段。只测了生成、确认和回放路径，尚未整批验证 Agent 看图耗时与漏检率。

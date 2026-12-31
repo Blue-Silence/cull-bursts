@@ -14,8 +14,9 @@
 | [读取单张评分图](read_score_metadata.py) | 全尺寸 JPEG 或 PNG 评分副本 | 从 XMP `aic:Scores` 输出完整 JSON | 已实现 |
 | [标框抽查](get_region_previews.py) | 清单、照片根目录和区域请求 | 带 G、K 标记的 JPEG 预览及索引 | 按需调用 |
 | [原始像素抽查](get_burst_crops.py) | 清单、照片根目录和区域请求 | 每帧一张 RGBA PNG 和区域索引，打包为 ZIP | 按需调用 |
+| [复制已选 NEF](CopySelectedNEF/README.md) | 已选 JPG、全部 NEF 和输出目录 | 唯一匹配的 NEF 副本，逐张校验，跳过已有文件 | Windows 独立工具，人工选片后使用 |
 
-所有后续工具均应遵循[清单规则](../docs/burst-list.md)，尊重人工修改，不自动覆盖清单和原片。
+使用分组清单的工具均应遵循[清单规则](../docs/burst-list.md)，尊重人工修改，不自动覆盖清单和原片。CopySelectedNEF 直接读取人工选出的 JPG，无需清单。
 
 ## 开发入口
 

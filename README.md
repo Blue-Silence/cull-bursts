@@ -26,6 +26,10 @@ Agent 看过缩略图后会查阅[摄影题材 Spec](spec/README.md)，据此辅
 
 拿到评分图后，如何在锐度接近的照片里挑选，或多留一张补全细节？参见[摄影师选片经验与建议](docs/culling-tips.md)。
 
+## 选片后复制尼康 NEF
+
+把人工选中的 JPG 单独放进一个文件夹，保留原文件名。在 Windows 上使用 [CopySelectedNEF](tools/CopySelectedNEF/README.md)，指定已选 JPG、全部 NEF 和输出目录，预览匹配后再确认复制。工具只读原片，跳过重名和已有文件，逐张校验新副本。它可以独立运行，无需启动选片任务。
+
 ## Windows 全局使用
 
 `$cull-bursts` 可以从照片目录或其他项目调用。仅维护仓库中的 `.agents\skills\cull-bursts`。准备好下文的主环境后，在本机 PowerShell 执行一次：

@@ -13,7 +13,7 @@ from .manifest import Bursts, group_name
 from .previews import (DEFAULT_MAX_SIDE, REVIEW_QUALITY, THUMBNAIL_QUALITY,
                        Preview, encode_preview, load_preview, review_filenames)
 from .rankings import with_rankings
-from .regions import Box, Size, group_regions, prepare_regions, raster_regions
+from .regions import Box, Size, group_regions, raster_regions, subtract_exclusions
 from .score_labels import REFERENCE, RETRY, draw_scores, draw_template_labels, ranked_frames, region_color
 from .score_metadata import score_metadata
 
@@ -31,13 +31,39 @@ def _outlines(mask: Image.Image, box: Box) -> list[list[tuple[int, int]]]:
     ]
 
 
+def _display_box(box, size, oriented_size):
+    w, h = size
+    sw, sh = oriented_size
+    left, top, right, bottom = box
+    x0, y0 = min(w - 1, round(left * w / sw)), min(h - 1, round(top * h / sh))
+    x1, y1 = max(x0 + 1, round(right * w / sw)), max(y0 + 1, round(bottom * h / sh))
+    return x0, y0, x1, y1
+
+
+def _label_subject(size, oriented_size, records, details):
+    """Protect the union before exclusions, including non-scoring parts such as rotor blades."""
+    subject = np.zeros(size[::-1], np.uint8)
+    for record in records:
+        if record["region_type"] == "exclude":
+            continue
+        l, t, r, b = _display_box(record["source_box"], size, oriented_size)
+        area = subject[t:b, l:r]
+        mask = details.get(record["region_id"])
+        if mask is None:
+            area.fill(1)
+        else:
+            if mask.size != (r - l, b - t):
+                mask = mask.resize((r - l, b - t), Image.Resampling.BOX)
+            area |= np.asarray(mask) != 0
+    return subject
+
+
 def _draw_outlines(
     image: Image.Image, oriented_size: Size, records: list[dict], details: dict[str, Image.Image],
     location: dict | None = None, *, thin: bool = False,
 ) -> None:
     """Project native regions to the actual display size. Draw key regions last."""
     w, h = image.size
-    sw, sh = oriented_size
     draw = ImageDraw.Draw(image)
     line = 1 if thin else min(6, max(1, round(max(w, h) / 560)))
     dark = "#101923"
@@ -47,9 +73,7 @@ def _draw_outlines(
         color = region_color(record, COLORS, location)
         counters[kind] += 1
         tag = kind[0].upper() + str(counters[kind])
-        left, top, right, bottom = record["source_box"]
-        x0, y0 = min(w - 1, round(left * w / sw)), min(h - 1, round(top * h / sh))
-        x1, y1 = max(x0 + 1, round(right * w / sw)), max(y0 + 1, round(bottom * h / sh))
+        x0, y0, x1, y1 = _display_box(record["source_box"], image.size, oriented_size)
         record.update(label=tag, preview_box=(x0, y0, x1, y1))
 
         name = record["region_id"]
@@ -150,7 +174,9 @@ def _render_previews(
         try:
             image, size, orientation = load_preview(root, name, max_side)
             oriented = size[::-1] if orientation in (5, 6, 7, 8) else size
-            records, details = prepare_regions(requests, oriented)
+            records, details = raster_regions(requests, oriented)
+            protected = _label_subject(image.size, oriented, records, details) if scores is not None else None
+            records, details = subtract_exclusions(records, details)
             location = ranked[index].get("key_location") if scores is not None else None
             _draw_outlines(image, oriented, records, details, location)
             metadata = None
@@ -168,7 +194,7 @@ def _render_previews(
                     if detail["pixels"] != pixels or tuple(detail["source_box"]) != record["source_box"]:
                         raise ValueError(f"区域 {name_id} 的评分像素数与预览不符")
                 burst_size = len(groups[burst_id - 1])
-                draw_scores(image, records, ranked[index], COLORS, len(items), burst_size)
+                draw_scores(image, records, ranked[index], COLORS, len(items), burst_size, protected)
                 if max_side is None:
                     metadata = score_metadata(scores, ranked[index], records, burst_size, image)
             preview = encode_preview(image, name, index, size, orientation,
@@ -218,7 +244,7 @@ def _preview_entries(
                     info[key] = row[key]
                 for key in ("subject_group", "subject_match", "aesthetic_score", "aesthetic_reason",
                              "final_group_id", "group_name", "final_group_size", "version", "piece",
-                             "exclusion_ids", "empty_regions", "key_location"):
+                             "exclusion_ids", "empty_regions", "key_location", "selection"):
                     if key in row:
                         info[key] = row[key]
             yield p.filename, p.data, info

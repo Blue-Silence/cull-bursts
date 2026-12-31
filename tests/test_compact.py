@@ -30,7 +30,7 @@ class CompactTests(unittest.TestCase):
         write_bursts(listing,[self.names])
         self.task = base / "task"
         self.output = base / "output"
-        initialize(root, self.task, self.output, source=listing, preview_side=200, min_subject_similarity=None)
+        initialize(root, self.task, self.output, selection=False, source=listing, preview_side=200, min_subject_similarity=None)
         self.flow = Workflow(self.task)
         self.plan = self.flow.next()
         self.path = Path(self.plan["parts"][0]["request"])

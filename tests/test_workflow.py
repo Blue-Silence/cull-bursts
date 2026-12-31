@@ -61,7 +61,7 @@ class WorkflowTests(unittest.TestCase):
 
     def start(self, groups, *args):
         write_bursts(self.source, groups, batch_id="261230-042")
-        return self.cli("init", "--list", self.source, *args)
+        return self.cli("init", "--list", self.source, "--no-selection", *args)
 
     def annotate(self, plan):
         ratings = read(plan["aesthetics"])
@@ -77,6 +77,108 @@ class WorkflowTests(unittest.TestCase):
                     dict(item, region_id="number", region_type="key", box=[280, 190, 420, 280]),
                 ])
             save(part["request"], request)
+
+    def test_agent_selections_are_per_final_group_and_survive_retry(self):
+        write_bursts(self.source, [self.names], batch_id="261230-042")
+        self.cli("init", "--list", self.source, "--no-subject-split")
+        self.annotate(self.cli("next"))
+        state = self.cli("submit", "--group", 1)
+        self.assertEqual(state["state"], "pending")
+        self.assertEqual(self.cli("next")["selection_file"], state["selection_file"])
+        [group] = read(state["selection_context"])["groups"]
+        self.assertEqual(group["quota"], dict(pick=1, alt=0, reserve=1))
+        self.assertEqual(group["frames"][0]["aesthetic_reason"], "机身完整")
+        self.assertIn("number", group["frames"][0]["features"])
+        path = Path(state["selection_file"])
+        draft = read(path)
+        self.cli("publish", "--group", 1, error="推荐数量")
+        pick = dict(burst_id=1, frame_id=2, source="乙.png", tier="pick", reason="编号更清楚")
+        reserve = dict(burst_id=1, frame_id=1, source="甲.jpg", tier="reserve", reason="构图更好")
+        for field, value, error in (("source", "甲.jpg", "source"), ("frame_id", True, "整数"),
+                                    ("reason", " ", "理由"), ("tier", "best", "档位")):
+            save(path, dict(draft, selections=[{**pick, field: value}, reserve]))
+            self.cli("publish", "--group", 1, error=error)
+        save(path, dict(draft, selections=[pick, pick]))
+        self.cli("publish", "--group", 1, error="重复")
+        save(path, dict(draft, revision="stale", selections=[pick, reserve]))
+        self.cli("publish", "--group", 1, error="版本")
+        self.assertFalse(self.output.exists())
+        save(path, dict(draft, selections=[reserve, pick]))
+        with patch("ai_culling.workflow.score_burst", side_effect=AssertionError("re-scored")):
+            with patch("ai_culling.workflow.write_final_previews", side_effect=OSError("disk full")):
+                self.cli("publish", "--group", 1, error="disk full")
+            self.assertEqual(self.cli("status")["selection_file"], str(path))
+            result = self.cli("publish", "--group", 1)
+        self.assertEqual(result["state"], "ready")
+        save(path, {})
+        self.cli("finalize")
+        listing = self.output / "selection_list.txt"
+        rows = listing.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(rows), 3)
+        self.assertIn("\tpick\t乙.png\t", rows[1])
+        self.assertIn("\treserve\t甲.jpg\t", rows[2])
+        scores = read(self.output / "scores_0001.json")["frames"]
+        manifest = read(self.output / "manifest_0001.json")["frames"]
+        self.assertNotIn("selection", scores[2])
+        for before, score, info in zip(state["reports"][0]["frames"], scores, manifest, strict=True):
+            self.assertEqual(score["ranks"], before["ranks"])
+            self.assertEqual(score.get("selection"), info.get("selection"))
+            with Image.open(self.output / info["preview"]) as photo:
+                packet = read_score_metadata(photo)
+                self.assertEqual(packet.get("selection"), score.get("selection"))
+                if score["source"] == "乙.png":
+                    self.assertEqual(packet["selection"], dict(tier="pick", reason="编号更清楚"))
+                    self.assertTrue(packet["summary"].startswith("Pick · 编号更清楚"))
+                    self.assertIn("编号更清楚", photo.getexif()[40092].decode("utf-16le"))
+        plan = self.cli("next", "--group", 1)
+        Path(plan["list"]).write_text("甲.jpg\n乙.png\n\n丙.jpg\n丁.jpeg\n", encoding="utf-8")
+        self.annotate(self.cli("next", "--group", 1))
+        revised = self.cli("submit", "--group", 1, "--replace", "--hold")
+        groups = read(revised["selection_context"])["groups"]
+        self.assertEqual(len(groups), 2)
+        path = revised["selection_file"]
+        one = dict(reserve, tier="pick")
+        save(path, dict(read(path), selections=[one, pick]))
+        self.cli("publish", "--group", 1, error="推荐数量")
+        save(path, dict(read(path), selections=[one, dict(pick, burst_id=2, source="丁.jpeg")]))
+        self.cli("publish", "--group", 1)
+        self.cli("finalize")
+        text = listing.read_text(encoding="utf-8")
+        self.assertNotIn("乙.png", text)
+        self.assertIn("-R1-01\tpick", text)
+        self.assertIn("-R1-02\tpick", text)
+        self.assertTrue((self.output / manifest[1]["preview"]).is_file())
+
+    def test_selection_ratios_and_subject_splits(self):
+        write_bursts(self.source, [self.names])
+        self.cli("init", "--list", self.source, "--pick-ratio", "0.8", error="比例")
+        self.cli("init", "--list", self.source, "--pick-ratio", "0.5", "--reserve-ratio", "1",
+                 "--min-subject-similarity", "1", "--format", "png")
+        self.annotate(self.cli("next"))
+        # Force a cut directly in the scoring stage to check the actual subject partition.
+        from ai_culling.workflow import score_burst
+        from ai_culling.workflow_exports import keep_boundaries
+
+        def split(*args, **kwargs):
+            kwargs["min_subject_similarity"] = None
+            return keep_boundaries(score_burst(*args, **kwargs), {3})
+
+        with patch("ai_culling.workflow.score_burst", side_effect=split):
+            state = self.cli("submit", "--group", 1)
+        [group] = read(state["selection_context"])["groups"]
+        self.assertEqual(group["quota"], dict(pick=1, alt=1, reserve=1))
+        path = state["selection_file"]
+        answers = [dict(burst_id=1, frame_id=i, source=self.names[i-1], tier=tier, reason="编号完整")
+                   for i, tier in enumerate(("pick", "alt", "reserve"), 1)]
+        save(path, dict(read(path), selections=answers + [dict(answers[0], frame_id=4, source="丁.jpeg")]))
+        self.cli("publish", "--group", 1, error="推荐数量")
+        save(path, dict(read(path), selections=answers))
+        result = self.cli("publish", "--group", 1)
+        self.assertEqual(len(result["exported"]), 2)
+        self.assertNotIn("selection", result["reports"][0]["frames"][3])
+        self.cli("finalize")
+        with Image.open(next(self.output.glob("*/丙.png"))) as photo:
+            self.assertEqual(read_score_metadata(photo)["selection"]["tier"], "reserve")
 
     def test_original_names_collisions_across_subfolders_and_rework(self):
         names = ["A/DSC_1234.JPG", "B/DSC_1234.JPG", "DSC_1234__2.JPG", "丁.jpeg"]

@@ -39,7 +39,7 @@ class KeyAlignmentTests(unittest.TestCase):
             Image.fromarray(pixels).save(self.root / name)
         source = self.base / "list.txt"
         write_bursts(source, [names[:1], names[1:]], batch_id="261231-018")
-        initialize(self.root, self.task, self.output, source=source, min_subject_similarity=None)
+        initialize(self.root, self.task, self.output, selection=False, source=source, min_subject_similarity=None)
         self.flow = Workflow(self.task)
         self.old = self.draft(self.flow.next())
         self.flow.submit(1)

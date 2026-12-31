@@ -29,6 +29,7 @@
 | [004 · 主参考选择](decisions/004-single-reference.md) | 单参考优先，邻帧只救一次，避免连续传播 |
 | [005 · 主体锐度预评分](decisions/005-reference-prescore.md) | 每段只推荐最锐一帧，允许 Agent 换帧，复用主体蒙版 |
 | [006 · 主参考模板核对](decisions/006-template-review.md) | Agent 以完整预览标注并核对每段实际使用的模板，再由 D 定位 |
+| [007 · 组内推荐](decisions/007-selections.md) | Agent 结合已有证据选择三档，程序校验累计名额并按有效版本汇总 |
 
 [验证记录](validation.md)按输入、清单版本与实验目的整理。第 58 组回放、整批试跑和合成数据测试回答的问题不同。
 

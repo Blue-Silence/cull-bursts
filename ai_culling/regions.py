@@ -345,7 +345,11 @@ def prepare_regions(
     regions: list[dict], size: Size
 ) -> tuple[list[dict], dict[str, Image.Image]]:
     """Subtract the same Direct exclusions from every native region before any pooling."""
-    records, details = raster_regions(regions, size)
+    return subtract_exclusions(*raster_regions(regions, size))
+
+
+def subtract_exclusions(records, details):
+    """Consume rasterized records after any display-only use of the intact subject."""
     cuts = [r for r in records if r["region_type"] == "exclude"]
     if not cuts:
         return records, details

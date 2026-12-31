@@ -41,7 +41,7 @@ class LocatorTests(unittest.TestCase):
             Image.fromarray(image).save(self.root / name)
         source = base / "list.txt"
         write_bursts(source, [self.names], batch_id="261231-018")
-        initialize(self.root, self.task, self.output, source=source, min_subject_similarity=None)
+        initialize(self.root, self.task, self.output, selection=False, source=source, min_subject_similarity=None)
         self.flow = Workflow(self.task)
         plan = self.flow.next()
         self.work = Path(plan["work"])

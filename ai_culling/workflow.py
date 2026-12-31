@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from . import selections
 from .aesthetics import read_reviews
 from .archives import new_folder, write_image_folder
 from .bursts import scan_photos
@@ -63,7 +64,8 @@ def initialize(
     min_similarity: float | None = DEFAULT_MIN_SIMILARITY,
     min_subject_similarity: float | None = DEFAULT_SUBJECT_SIMILARITY,
     preview_side: int = DEFAULT_MAX_SIDE, preview_format: str = "jpeg",
-    aesthetics: Path | None = None,
+    aesthetics: Path | None = None, selection: bool = True,
+    pick_ratio: float = selections.DEFAULT_PICK, reserve_ratio: float = selections.DEFAULT_RESERVE,
 ) -> dict:
     root, task, output = root.resolve(strict=True), task.resolve(), output.resolve()
     if not root.is_dir():
@@ -94,6 +96,7 @@ def initialize(
         "task_id": uuid4().hex, "batch_id": batch_id, "root": str(root), "output": str(output),
         "intent": intent, "preview_side": preview_side, "format": preview_format,
         "min_subject_similarity": min_subject_similarity,
+        "selection": selections.policy(pick_ratio, reserve_ratio) if selection else None,
         "initial": {"list": str(source.resolve())} if source else {
             "max_interval": str(max_interval), "max_frames": max_frames,
             "min_similarity": min_similarity, "recursive": recursive,
@@ -115,7 +118,7 @@ def _summary(report: dict) -> dict:
         summary = {key: row[key] for key in ("frame_id", "source", "aesthetic_score",
                                              "weighted_key_score", "ranks")}
         summary.update({k: row[k] for k in ("group_name", "final_group_id", "final_group_size",
-                                              "version", "piece", "exclusion_ids", "empty_regions", "key_location") if k in row})
+                                              "version", "piece", "exclusion_ids", "empty_regions", "key_location", "selection") if k in row})
         summary["subject_group"] = row.get("subject_group", 1)
         for kind in ("general", "key"):
             summary[kind + "_tenengrad"] = (row[kind + "_sharpness"] or {}).get("tenengrad")
@@ -188,10 +191,19 @@ class Workflow:
             "final_groups": saved["final_groups"] if legacy else sum(len(e.get("final", [])) for e in self.done),
             "state": state,
         }
+        if self.config.get("selection"):
+            result["selection"] = self.config["selection"]
         if state == "pending":
             result["pending_group"] = held["group"] if held else unpublished
             if held:
-                result["prepared"] = str(self.task / "prepared" / held["revision"])
+                folder = self.task / "prepared" / held["revision"]
+                result["prepared"] = str(folder)
+                if held.get("selection"):
+                    result.update(selection_file=str(folder / "selections.json"),
+                                  selection_context=str(folder / "selection_context.json"),
+                                  action=("Agent 按 selection_context 中每组的 quota，结合拍摄意图、美学理由和锐度数据选片。"
+                                          "在 selection_file 保留 revision，向 selections 写入 burst_id、frame_id、source、"
+                                          "tier (pick/alt/reserve) 和简短单行 reason，随后 publish。"))
         return result
 
     def _work(self, group: int) -> Path:
@@ -426,15 +438,22 @@ class Workflow:
                 start = stop
                 files.append(filename)
                 reports.append(summary)
+            choices = []
+            if ratios := self.config.get("selection"):
+                scores = (_load(folder / f"scores_{n:04d}.json") for n in numbers)
+                choices = selections.context(scores, ratios)
+                if choices:
+                    _save(folder / "selection_context.json", {"intent": self.config["intent"], "groups": choices})
+                    _save(folder / "selections.json", {"revision": revision, "selections": []})
             self._verify(names)
         entry = {"group": group, "revision": revision, "parts": parts, "requests": files,
-                 "based_on": self._revisions()}
+                 "based_on": self._revisions(), "selection": bool(choices)}
         with task_lock(self.task):
             self._unchanged()
             if self._held() != prior:
                 raise ValueError("待发布版本已变化，请重新运行 status 核对")
             replace_json(self.pending, entry)
-        if hold:
+        if hold or choices:
             return {**self.status(), "reports": reports}
         return self.publish(group, expected=revision)
 
@@ -471,6 +490,10 @@ class Workflow:
         previous = old if old and "final" in old else None
         first_serial = 1 + sum(len(e["bases"]) for e in self.done[:group - 1])
         identity, named = assign_names(groups, reports, self.batch, first_serial, previous)
+        answers = None
+        if held.get("selection"):
+            answers = _load(source / "selections.json")
+            selections.attach(named, answers, held["revision"], self.config["selection"])
         revision = uuid4().hex
         accepted = self.task / "accepted" / revision
         entry = {"revision": revision, "parts": parts, "requests": held["requests"],
@@ -483,7 +506,10 @@ class Workflow:
         with TemporaryDirectory(dir=self.output.parent, prefix=".culling-") as tmp:
             stage = Path(tmp)
             with new_folder(accepted) as folder:
-                shutil.copytree(source, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("scores_*.json"))
+                shutil.copytree(source, folder, dirs_exist_ok=True,
+                                ignore=shutil.ignore_patterns("scores_*.json", "selections.json"))
+                if answers is not None:
+                    _save(folder / "selections.json", answers)
                 for number, filename in zip(numbers, entry["requests"], strict=True):
                     report = named[number]
                     _save(folder / f"scores_{number:04d}.json", report)
@@ -535,6 +561,7 @@ class Workflow:
                 if (source != name or score["source"] != name or frame["source"] != name
                         or score["frame_id"] != i or frame["index"] != i
                         or score.get("key_location") != frame.get("key_location")
+                        or score.get("selection") != frame.get("selection")
                         or any(score[k] != item[k] or frame[k] != item[k]
                                for k in ("group_name", "final_group_id", "final_group_size"))):
                     raise ValueError(f"评分图与分组不符：{name}")
@@ -549,6 +576,8 @@ class Workflow:
                 if (label != item["group_name"] or frame["preview"] != relative or not photo.is_file()
                         or photo.stat().st_size != frame["bytes"] or frame["bytes"] <= 0):
                     raise ValueError(f"评分照片缺失或不完整：{relative}")
+            if ratios := self.config.get("selection"):
+                selections.validate(report, ratios)
             validated.append((report, manifest))
         if next(expected, None):
             raise ValueError("最终清单与照片数量不符")
@@ -624,6 +653,8 @@ class Workflow:
         old = _load(marker)
         with TemporaryDirectory(dir=self.output.parent, prefix=".culling-") as tmp:
             folder = Path(tmp)
+            if self.config.get("selection"):
+                selections.write_list(folder / "selection_list.txt", manifests)
             write_final_index(folder, self.batch, index, named)
             write_bursts(folder / "reviewed.txt", self._reviewed(len(self.done)), batch_id=self.batch)
             for n, data in manifests.items():
@@ -635,6 +666,8 @@ class Workflow:
                 count = len(read_bursts(self.output / "reviewed.txt"))
             managed = {"burst_list.txt", "burst_list.batch.json", "reviewed.txt",
                        "reviewed.batch.json", "final_groups.json"} if count else set()
+            if count and self.config.get("selection"):
+                managed.add("selection_list.txt")
             managed.update(f"{kind}_{n:04d}.json" for n in range(1, count + 1)
                            for kind in ("scores", "manifest"))
             current = {p.name for p in folder.iterdir()}

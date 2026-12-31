@@ -144,6 +144,11 @@ def score_metadata(scores: dict, frame: dict, records: list[dict], burst_size: i
         comment.append(f"美学 {result}" if score is not None else "美学待评")
         if reason:
             comment.append(reason)
+    if "selection" in frame:
+        choice = review["selection"] = frame["selection"]
+        tier = choice["tier"].title()
+        comment.insert(0, f"{tier} · {choice['reason']}")
+        description.insert(0, tier)
     for en, zh, metric, display in (
         ("General", "整体锐度", "general_sharpness", value(general)),
         ("Key", "重点锐度", "key_sharpness", value(key)),

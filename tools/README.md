@@ -9,7 +9,7 @@
 | [可选的 SAM 3.1 分割](segment_regions.py) | 清单、原片、含粗框或点的请求及本地官方权重 | 可直接用于评分和抽查的蒙版 ZIP | 官方权重已实测逐张粗框和采样点分割 |
 | [锐度分析](score_sharpness.py) | 清单、原片和区域请求 | 主体子组、各项锐度、首轮美学分与组内排名 JSON，可另存补切清单 | 默认按 General 区域复核，待更多实拍盲测 |
 | [独立整批编号](finalize_groups.py) | 评分时的清单、各组评分报告，可选原区域请求 | 补切后的清单、连续组名、评分 JSON 和可选评分图。每个有图的最终组一个子目录 | [已实现](../docs/sharpness.md#最终组名) |
-| 推荐导出 | 经复核的推荐 | 独立的 `selection_list.txt` | 待开发 |
+| 组内推荐 | Agent 结合已评分数据选择档位和理由 | 评分图、EXIF、XMP 及独立的 `selection_list.txt` | [已集成到工作流](../docs/workflow.md#组内推荐) |
 | [评分预览](score_sharpness.py) | 评分时加 `--previews`，或用 `get_region_previews --scores` 复用已有结果 | 全尺寸评分图默认 JPEG（质量 100，4:4:4），可用 `--format png` 无损保存。两种格式均含 EXIF 摘要和内嵌 XMP 评分。加 `--max-side` 改出无评分元数据的缩略图 | 已实现 |
 | [读取单张评分图](read_score_metadata.py) | 全尺寸 JPEG 或 PNG 评分副本 | 从 XMP `aic:Scores` 输出完整 JSON | 已实现 |
 | [标框抽查](get_region_previews.py) | 清单、照片根目录和区域请求 | 带 G、K 标记的 JPEG 预览及索引 | 按需调用 |

@@ -35,6 +35,7 @@ $ctx
 
 - 已有任务时先看 `status`。根据用户给的路径、原片目录和拍摄意图定位任务。多个候选仍无法区分时再询问。不要为了恢复任务重新初分。
 - 新任务将任务目录和评分目录建在原片目录旁，使用未占用的名称。把用户的拍摄意图和重点写进 `--intent`，未指定时按画面判断。采用用户指定的初分参数，缺省时说明先用 0.5 秒、20 张，保留两次相似度检查。初分仅比较相邻帧的全图，留意追拍中逐渐变化的姿态与构图。主体补切仍与当前子组每一帧比较。全新任务先检查原片目录是否有自动导入的 `aesthetics.json`，避免沿用用户不想保留的旧评分。用户指定了清单时用 `--list 清单路径` 替换两个初分参数。需要时加 `--aesthetics 已有评分文件`。示例中的路径和意图按实际任务替换。
+- 新任务默认在每个最终多张组给 1 张首选，首选和备选累计 25%，再含次备选累计 50%，均向上取整。用户若指定累计比例，在 init 传 `--pick-ratio 0.2 --reserve-ratio 0.4` 等实际数值。用户只要评分时用 `--no-selection`。旧任务沿用原配置。
 
 ```powershell
 $photos = 'D:\Photos\flight'
@@ -104,10 +105,12 @@ $output = 'D:\Photos\flight_review'
 ## 提交、抽查和交付
 
 - 旧稿疑似套框或提交提示跨组偏移时，逐张打开本段受影响的照片，独立重标相关部位。只有逐帧确认原框准确时才可用 `--confirm-keys` 确认误报。该参数不能跳过 D 复核。
-- 普通组执行 `& $run workflow submit $task --group 1`。常规自检无需额外生成检查图或重复运行 SAM。把 `1` 替换为初始 `group`。完成主参考标注和必要补标后默认即刻导出。核对 `exported` 和 `output` 下对应目录。用户可在余下组处理时查看照片。`--check` 只额外生成检查图，不暂停发布。
+- 普通组执行 `& $run workflow submit $task --group 1`。常规自检无需额外生成检查图或重复运行 SAM。把 `1` 替换为初始 `group`。评分完成后按下方规则处理推荐并立即发布。单张组跳过推荐。没有待推荐组且未指定 `--hold` 时直接导出。`--check` 只额外生成检查图。
 - 首组、复杂轮廓或多主体场景，先执行 `submit $task --group 1 --hold`。当组有 `sam31` 提示时两轮均可用 `& $run sam workflow submit $task --group 1 --checkpoint $ctx.Checkpoint --hold`。收到 `key_reference`、`reference_review` 或 `key_review` 时按上节处理并重交，直到返回 `pending`。从 `prepared` 下 `reports[].checks` 按 `source` 对照本组抽查帧的实际蒙版，优先核实交叠边界、漏选和误删，核对 `exclusion_ids`、`empty_regions` 和补切结果。若仅排除线有误，可复制待发布蒙版 ZIP，在副本 `regions.json` 修正 Direct 项，用 `--request` 重交各段，保留原快照。续跑可读 `prepared/check_XXXX/manifest.json`。独立分割和裁切命令用 `next` 的 `reviewed_list` 作为 `--list`。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
-- `pending` 时检查 `pending_group` 及待发布版本。抽查通过或排除导出故障后，用 `& $run workflow publish $task --group 1` 发布，无需再分割和算分。若确需改选区或评分，修正工作稿后重交该组。成功发布前不跳到下一组。
+- `pending` 时检查 `pending_group` 及待发布版本。若有 `selection_file`，读 `selection_context`，按其中每个最终组的 `quota` 独立推荐。以用户意图为先，结合美学理由、整体、重点和加权分的组内名次，比较同名高权重特征，考虑遮挡、缺失和补标。主参考没有优先权。分差很小时关注展示角度、完整性和时机，平局由 Agent 判断。没有明确矛盾时只读已有数据，存疑时查看相关帧。不得额外合成总分或按文件顺序填满名额。
+- 仅编辑 `selection_file` 中的 `selections`，保留 `revision`。每个入选帧写一条 `{"burst_id":1,"frame_id":3,"source":"DSC_5513.JPG","tier":"pick","reason":"尾号最清晰，主桨舒展"}`，精确沿用段号、段内帧号和原相对路径。档位为 `pick`、`alt`、`reserve`。每张写一句有依据的取舍理由，尽量在 14 个汉字以内，整组欠佳时指出共同缺陷。未选不写，单张组不凑数。续跑先检查已填内容，无需询问用户。
+- 抽查和推荐完成或排除导出故障后，用 `& $run workflow publish $task --group 1` 发布，无需再分割和算分。若确需改选区或评分，修正工作稿后重交该组。重交评分须按新版本重新推荐。核对 `exported` 和 `output` 下对应目录，成功发布前不跳到下一组。
 - 修正已发布组时，含任务完成后，先 `next $task --group N`，再用 `submit $task --group N --replace`，需要抽查仍加 `--hold`。补切后重跑 `next`，使用本次返回的分段编号和帧号。外部请求从 `accepted_requests` 查旧版，按需修改副本再传 `--request`。返工保留基础组号与原分界，生成 `-R1` 或 `-R2-01` 等新目录。保留历史，勿直接改快照或进度，勿重交其他组。
-- 仅当 `ready` 时运行 `& $run workflow finalize $task` 校验和汇总。按最新 `final_groups.json` 中的完整 `group_name` 统计有效组和张数，避免把旧目录算进去。按 `manifest_*.json` 的 `source` 和 `preview` 核对评分图。EXIF 评论用于查看摘要，核对单张完整评分可用 `& $run read_score_metadata <评分图路径>` 读取内嵌 XMP。全尺寸评分图沿用原文件名，转格式时改扩展名，同目录重名时工具会加后缀，交付时提示这些例外。不要改名或根据文件名前缀推断帧号。报告任务路径、评分目录、完成张数、有效组数和缺失项。未完成时说明下一组或待发布组及阻碍。更多边界见 `docs/workflow.md`。
+- 仅当 `ready` 时运行 `& $run workflow finalize $task` 校验和汇总。按最新 `final_groups.json` 中的完整 `group_name` 统计有效组和张数，避免把旧目录算进去。按 `manifest_*.json` 的 `source` 和 `preview` 核对评分图。EXIF 评论用于查看摘要，核对单张完整评分可用 `& $run read_score_metadata <评分图路径>` 读取内嵌 XMP。全尺寸评分图沿用原文件名，转格式时改扩展名，同目录重名时工具会加后缀，交付时提示这些例外。不要改名或根据文件名前缀推断帧号。报告任务路径、评分目录、完成张数、有效组数和缺失项。启用推荐时附上 `selection_list.txt` 路径及各档数量。未完成时说明下一组或待发布组及阻碍。更多边界见 `docs/workflow.md`。
 
 比较时以最终组内 Tenengrad 为主，拉普拉斯方差辅助。Reblur 只作实验记录，不参与排名，也不用来打破平局。单张组的加权 100 只表示组内相对值，跨组不可比较。美学独立解释。除非用户另有要求，交给摄影师复核，不做淘汰、写回原片或 Lightroom 操作。

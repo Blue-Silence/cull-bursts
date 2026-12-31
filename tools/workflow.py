@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 
+from ai_culling import selections
 from ai_culling.previews import DEFAULT_MAX_SIDE
 from ai_culling.similarity import DEFAULT_MIN_SIMILARITY
 from ai_culling.subjects import DEFAULT_SUBJECT_SIMILARITY
@@ -21,6 +22,11 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--task", required=True, type=Path, help="新任务目录，建议以 .culling 结尾")
     init.add_argument("-o", "--output", required=True, type=Path, help="最终评分照片的新目录")
     init.add_argument("--intent", default="", help="本批拍摄意图与关注部位")
+    init.add_argument("--pick-ratio", type=float, default=selections.DEFAULT_PICK,
+                      help="首选与备选累计比例，默认 %(default)s")
+    init.add_argument("--reserve-ratio", type=float, default=selections.DEFAULT_RESERVE,
+                      help="含次备选的累计比例，默认 %(default)s")
+    init.add_argument("--no-selection", dest="selection", action="store_false", help="仅评分，不做组内推荐")
     init.add_argument("--list", dest="source", type=Path, help="沿用已有初分清单及其批次")
     init.add_argument("--aesthetics", type=Path, help="导入已有美学评分，默认尝试读取照片目录下的同名表")
     init.add_argument("--max-interval", type=_interval, help="初分时相邻快门最大秒数")
@@ -40,8 +46,8 @@ def _parser() -> argparse.ArgumentParser:
                       default="jpeg", help="全尺寸评分照片格式，默认 JPEG 质量 100、4:4:4")
     status = commands.add_parser("status", help="查看进度和下一步")
     review = commands.add_parser("next", help="准备当前组，重复读取可刷新补切后的帧号")
-    submit = commands.add_parser("submit", help="推荐主参考 key_reference，核对模板 reference_review 后定位、评分并导出")
-    publish = commands.add_parser("publish", help="发布抽查通过的组或重试导出，不重新分割和评分")
+    submit = commands.add_parser("submit", help="推荐主参考 key_reference，核对模板 reference_review 后定位、评分，按最终组准备推荐")
+    publish = commands.add_parser("publish", help="校验推荐并发布或重试导出，不重新分割和评分")
     final = commands.add_parser("finalize", help="校验导出结果并汇总最新清单，不渲染照片")
     for sub in (status, review, submit, publish, final):
         sub.add_argument("task", type=Path, help="任务目录")

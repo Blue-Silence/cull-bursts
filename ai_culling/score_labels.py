@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from functools import lru_cache
-from math import fsum, hypot, isfinite
+from math import dist, fsum, hypot, isfinite
 from pathlib import Path
 
 import cv2
@@ -172,6 +172,11 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
     notice = _weight_notice(frame, bool(cn), label, width - 2 * pad)
     extra = step * (int(bool(group_name)) + len(sources) + int(bool(notice)))
     height = round(unit * (7.15 + (len(labels) - 3) * 1.62)) + extra
+    choice = frame.get("selection")
+    if choice and height + step + left <= h:
+        height += step
+    else:
+        choice = None
     if width < required or height + left > h:
         return None
     if name_font.getlength(name) + label.getlength(scope) + 3 * pad > width:
@@ -215,6 +220,20 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
         draw.text((x, y), labels[i], color, font=label, anchor="lm")
         draw.text((right - rank_width - pad, y), nums[i], WHITE, font=title, anchor="rm")
         draw.text((right, y), ranks[i], color, font=title, anchor="rm")
+    if choice:
+        tier, reason = choice["tier"], choice["reason"]
+        mark = {"pick": "★", "alt": "☆", "reserve": "·"}[tier] if cn else ""
+        caption = f"{mark} {tier.title()}   ".lstrip()
+        face = _font(round(unit * 0.73), False, bool(cn))
+        if not cn and not reason.isascii():
+            reason = ""
+        available = right - x - face.getlength(caption)
+        if face.getlength(reason) > available:
+            reason = reason[:64]
+            while reason and face.getlength(reason + "...") > available:
+                reason = reason[:-1]
+            reason += "..."
+        draw.text((x, y + step), caption + reason, MUTED, font=face, anchor="lm")
     return box
 
 
@@ -232,7 +251,66 @@ def _coverage(size: Size, records: list[dict]) -> np.ndarray:
     return cv2.dilate(grid, np.ones((5, 5), np.uint8))
 
 
-def _place(record, size, width, height, unit, grid, occupied):
+def _label_origin(subject, width, height, occupied, center, gap=0):
+    """Closest clear label. If none fits, minimize covered pixels, then distance."""
+    h, w = subject.shape
+    x0, y0 = center[0] - width // 2, center[1] - height // 2
+
+    # Visit possible origins in nearby tiles first. A whole tile can be skipped
+    # once even its closest origin is farther than a clear spot already found.
+    def spans(length, target):
+        for start in range(0, length, 256):
+            end = min(length, start + 256)
+            yield start, end, max(start - target, target - end + 1, 0)
+
+    tiles = ((dx * dx + dy * dy, l, t, r, b)
+             for t, b, dy in spans(h - height + 1, y0)
+             for l, r, dx in spans(w - width + 1, x0))
+    best = None
+    blocked = width * height + 1
+    for distance, l, t, r, b in sorted(tiles):
+        if best and best[0] == 0 and distance > best[1]:
+            break
+        patch = subject[t:b + height - 1, l:r + width - 1]
+        costs = cv2.boxFilter(patch, cv2.CV_32S, (width, height), anchor=(0, 0), normalize=False,
+                              borderType=cv2.BORDER_CONSTANT)[:b - t, :r - l]
+        for left, top, right, bottom in occupied:
+            costs[max(0, top - gap - height + 1 - t):max(0, bottom + gap - t),
+                  max(0, left - gap - width + 1 - l):max(0, right + gap - l)] = blocked
+        count = int(costs.min())
+        if count == blocked or (best and count > best[0]):
+            continue
+        ys, xs = np.nonzero(costs == count)
+        ys += t
+        xs += l
+        d2 = (xs - x0) ** 2 + (ys - y0) ** 2
+        i = d2.argmin()
+        candidate = (count, int(d2[i]), int(xs[i]), int(ys[i]))
+        if best is None or candidate < best:
+            best = candidate
+    if gap and (best is None or best[0]):
+        return _label_origin(subject, width, height, occupied, center)
+    if best is None and occupied:
+        return _label_origin(subject, width, height, [], center)
+    if best is None:
+        raise ValueError("标签超过画面大小")
+    return best[2:]
+
+
+def _place_score(record, width, height, pad, subject, occupied):
+    left, top, right, bottom = record["preview_box"]
+    cx, cy = (left + right) // 2, (top + bottom) // 2
+    x, y = _label_origin(subject, width, height, occupied, (cx, cy), pad)
+    points = [p for path in record.get("preview_contours", []) for p in path]
+    points = points or [(cx, top), (cx, bottom - 1), (left, cy), (right - 1, cy)]
+    center = (x + width // 2, y + height // 2)
+    ax, ay = min(points, key=lambda p: dist(p, center))
+    end_x = max(x + pad, min(ax, x + width - pad))
+    end_y = max(y + pad, min(ay, y + height - pad))
+    return (x, y, x + width, y + height), (ax, ay), (end_x, end_y)
+
+
+def _place_template(record, size, width, height, unit, grid, occupied):
     """Prefer a short leader from the real boundary to a clear area outside the subject."""
     w, h = size
     left, top, right, bottom = record["preview_box"]
@@ -286,7 +364,7 @@ def draw_template_labels(image: Image.Image, records: list[dict], color: str) ->
         else:
             font = _font(unit, True, False)
         width, height = min(w, round(font.getlength(text)) + unit), min(h, round(unit * 1.6))
-        box, anchor, end = _place(record, image.size, width, height, unit, grid, occupied)
+        box, anchor, end = _place_template(record, image.size, width, height, unit, grid, occupied)
         occupied.append(box)
         draw.line((anchor, end), fill=DARK, width=3)
         draw.line((anchor, end), fill=color, width=1)
@@ -297,13 +375,12 @@ def draw_template_labels(image: Image.Image, records: list[dict], color: str) ->
 
 
 def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: dict,
-                count: int, total: int) -> None:
+                count: int, total: int, protected: np.ndarray) -> None:
     w, h = image.size
     unit = max(10, min(68, round(max(w, h) / 82), min(w, h) // 23))
     draw = ImageDraw.Draw(image)
     header = _header(draw, image.size, frame, colors, count, total, unit)
     occupied = [header] if header else []
-    grid = _coverage(image.size, records)
     normal = _font(round(unit * 0.9), False, False)
     bold = _font(unit, True, False)
     tag_font = _font(round(unit * 0.78), True, False)
@@ -334,7 +411,7 @@ def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: di
                           bold.getlength(number) + normal.getlength(rank) + unit,
                           unit * 7.2)) + 2 * pad
         width, height = min(width, w), min(round(unit * 3.1), h)
-        box, anchor, end = _place(record, image.size, width, height, unit, grid, occupied)
+        box, anchor, end = _place_score(record, width, height, pad, protected, occupied)
         record.update(label_box=box, anchor=anchor)
         occupied.append(box)
         color = region_color(record, colors, frame.get("key_location"))
@@ -344,7 +421,6 @@ def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: di
         ax, ay = anchor
         rad = max(2, unit // 4)
         draw.ellipse((ax - rad, ay - rad, ax + rad, ay + rad), fill=color, outline=DARK)
-        cv2.line(grid, (ax // 4, ay // 4), (end[0] // 4, end[1] // 4), 8, 2)
         layout.append((box, color, record["label"], name, font, number, rank))
 
     for box, color, tag, name, font, number, rank in layout:

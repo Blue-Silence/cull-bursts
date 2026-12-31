@@ -122,6 +122,8 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 
 ### 评分副本的 EXIF 和 XMP
 
+[工作流推荐](workflow.md#组内推荐)只在入选帧上增加 `selection`，包含 `tier` 与 `reason`。评分图左上角单独一行显示，精确值见 XMP、评分 JSON 和图片索引。推荐不会改变测量和名次。
+
 采用 D 定位时，评分 JSON 和图片索引各帧的 `key_location` 以及 XMP 的同名字段记录 `reference`、`is_reference` 和按特征 ID 列出的邻帧来源 `via`。照片内只写文件名，不带目录。`reviewed` 和 `absent` 分别列出补标和确认缺失的部位，仅在有记录时出现。
 
 全尺寸 JPEG、PNG 的 EXIF 评论只显示中文摘要。Honeyview 5.38 按 `Tab` 展开评论，Windows 文件属性中查看“备注”。例如 DSC_5964 的一份评分副本显示以下六行。
@@ -137,7 +139,7 @@ $req = '..\archive\2026-12-30\sample_region_previews\region_request_5513_5514.js
 
 | 字段 | 保存内容 |
 | --- | --- |
-| EXIF `UserComment` | 换行分隔的美学分、理由、三项锐度和组号。使用单参考定位时追加主参考文件名、段内帧号及适用的重试来源和特征 ID。没有美学记录时从锐度开始。采用 `UNICODE` 标记、无 BOM 的 UTF-16BE 和大端 TIFF 目录 |
+| EXIF `UserComment` | 有推荐时首行显示档位与推荐理由。其后为换行分隔的美学分、理由、三项锐度和组号。使用单参考定位时追加主参考文件名、段内帧号及适用的重试来源和特征 ID。无推荐且没有美学记录时从锐度开始。采用 `UNICODE` 标记、无 BOM 的 UTF-16BE 和大端 TIFF 目录 |
 | EXIF `XPComment` | 同一份中文摘要，UTF-16LE 编码 |
 | EXIF `ImageDescription` | ASCII 评分、名次及部位明细 |
 | XMP `aic:Scores` | UTF-8 XML 内的完整 `ai_culling_scores_v1` JSON，包含摘要、保留原有换行的评语、帧号、文件名、组名、版本、权重、原始指标、各部位原片坐标与排名等 |

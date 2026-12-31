@@ -80,7 +80,7 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 & $py -X utf8 -m tools.workflow submit $task --group 1
 ```
 
-默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，Agent 选片不填 `track_to`。SAM 模型实例只在同一个 `Workflow` 内按权重路径复用。两轮提交之间可直接复用已落盘的主体蒙版。实际推理时每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径相对返回的 `accepted` 目录，长边上限 1024，不含最终组名、EXIF 和 XMP。
+默认读取各段 `request` 位置的 JSON，也能用 `--request 路径1 路径2` 按分段顺序传入已有 JSON 或蒙版 ZIP。Direct 形状直接在本地评分。含 `sam31` 提示时，使用有 [SAM 3.1 环境](regions.md#可选分割)的 Python 并传 `--checkpoint` 或设置 `SAM31_CHECKPOINT`。易命名的复杂主体可用[类别文字和整机粗框](../examples/sam31_exclude.example.json)。逐张指定，也可仅给框或前背景点，按需调整 `crop_box`。同名部位复用 `region_id`，Agent 选片不填 `track_to`。SAM 模型实例只在同一个 `Workflow` 内按权重路径复用。两轮提交之间可直接复用已落盘的主体蒙版。实际推理时每个提示都新建并释放推理状态。也可以在独立环境用 `tools.segment_regions` 和上面的 `reviewed_list` 生成 ZIP，再交给主环境提交。返回的 `reports` 含主体补切结果、锐度、加权分、美学分与排名。使用排除区时核对 `exclusion_ids` 和 `empty_regions`。若仅需修正排除边界，可在待发布蒙版 ZIP 的副本中修订 `regions.json`，用 `--request` 重交，保留原快照并复用模型结果。可选 `--check` 的检查图路径在待发布时相对 `prepared`，发布后相对 `accepted` 目录，长边上限 1024，不含最终组名、EXIF 和 XMP。
 
 ### 紧凑标注
 
@@ -171,20 +171,42 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 
 对未声明 `locate_keys` 的逐帧草稿，`submit` 可能检测到与上一组布局近似且首尾同向偏移的部位。该检查只报警，不提供替代坐标。Agent 须逐张查看本段受影响的照片，根据各自画面重新标注。仅当逐帧确认原框准确、属于误报时才可用 `--confirm-keys`。该选项不能跳过 D 的失败复核。未触发提示也必须遵守逐帧独立标注规则。
 
+## 组内推荐
+
+新任务在 `init` 可指定 `--pick-ratio 0.25 --reserve-ratio 0.50`（默认）。两项都是**累计比例**，满足 `0 < pick_ratio <= reserve_ratio <= 1`。只想要评分图可加 `--no-selection`。旧任务没有该配置时沿用原来的发布方式。
+
+- 以 Agent 补切、主体补切、返工保留边界全部生效后的最终组为单位。单张跳过。其余每组 1 张 `pick`，前两档合计为组大小乘第一比例向上取整，三档合计为组大小乘第二比例向上取整。按累计人数之差得到 `alt` 和 `reserve` 数。8 张默认分配 1、1、2，另 4 张无标记。
+- `submit` 评分完成后，有需要推荐的组就返回 `pending`。`status` 和 `next` 也会返回同一份 `selection_context` 与 `selection_file` 路径。前者按组列出名额、归一化权重、各帧美学理由、组内排名、各 Key 的 Tenengrad 和可用的定位信息。只在同一组比较相同特征，分数接近时可查 `prepared/scores_XXXX.json` 原值。
+- Agent 根据拍摄意图选出有代表性的照片。兼顾清晰度、关键细节、构图、遮挡和时机，证据矛盾或难以判断时才复看相关帧。只改 `selection_file` 中的 `selections`，每张入选图写一条，保留原有 `revision`。使用该段的帧号和相对路径，主体补切后也不重新编号。下面是一组 4 张的默认示例。
+
+```json
+{
+  "revision": "保留文件中的原值",
+  "selections": [
+    {"burst_id": 2, "frame_id": 3, "source": "A/DSC_5513.JPG", "tier": "pick", "reason": "尾号最清晰，主桨完整"},
+    {"burst_id": 2, "frame_id": 4, "source": "A/DSC_5514.JPG", "tier": "reserve", "reason": "主桨舒展，编号稍软"}
+  ]
+}
+```
+
+核实后立即运行 `python -m tools.workflow publish $task --group 1`，组号使用 `pending_group`。发布前校验版本、帧身份、重复选择、档位、单行理由及每个最终组的名额。错误时修正推荐文件再发布。改选区、补切或更改评分须重新 `submit`，按新分组和分数重新推荐。已发布的所有原片仍可逐张复核。
+
+完成整批 `finalize` 后，输出根目录的 `selection_list.txt` 为 UTF-8 制表符分隔表，按有效组和档位排列。列依次为 `group_name`、`tier`、`source`（相对原片根目录）、`preview`（相对评分目录）和 `reason`。同一档按帧序列出。单张组及未标记照片仍在完整清单中。
+
 ## 逐组导出和断点续跑
 
-`submit` 默认完成评分后立即出图。`exported` 列出这次的最终组名和原片，`accepted` 指向含分段清单、请求、蒙版、具名评分、图片索引及 `export.json` 的版本快照。`output` 下每个最终组一个子目录，里面只放评分照片。`done_groups` 统计已提交的初始组，`final_groups` 统计当前有效的最终组。跨会话先查 `status`，再按状态继续。
+`submit` 完成评分后，有待推荐组或指定 `--hold` 时先返回待发布版本，其他情况直接出图。`exported` 列出这次的最终组名和原片，`accepted` 指向含分段清单、请求、蒙版、具名评分、图片索引及 `export.json` 的版本快照。`output` 下每个最终组一个子目录，里面只放评分照片。`done_groups` 统计已提交的初始组，`final_groups` 统计当前有效的最终组。跨会话先查 `status`，再按状态继续。
 
 | 状态 | 下一步 |
 | --- | --- |
 | `review` | `next` 准备下一个初始组。已提交组无需重新处理 |
-| `pending` | 查看 `pending_group`。需要抽查的组先检查，导出失败的组先排除磁盘或路径问题，再用 `publish` 复用快照 |
+| `pending` | 查看 `pending_group`。完成所需抽查与[组内推荐](#组内推荐)，导出失败的组先排除磁盘或路径问题，再用 `publish` 复用快照 |
 | `ready` | 本批没有待发布组。执行 `finalize` 汇总 |
 | `complete` | 打开 `final_groups.json` 查看当前结果。需要修正时仍可返工 |
 
 ### 先抽查再发布
 
-首组、复杂轮廓或多主体场景建议用下面两步代替普通提交。`--hold` 仍为整组生成检查图。优先从 `prepared` 下 `reports[].checks` 找到对应抽查帧，按原片名核对。常规自检无需每组都加 `--hold` 或 `--check`。续跑时可从 `prepared/check_XXXX/manifest.json` 查找。需要修正就修改 `work` 中的草稿，再次提交同组。检查通过后执行第二条命令，复用已保存的评分和蒙版，无需再次加载 SAM。`--check` 单独使用只附带检查图，仍会立即发布。
+首组、复杂轮廓或多主体场景建议用下面两步代替普通提交。`--hold` 仍为整组生成检查图。优先从 `prepared` 下 `reports[].checks` 找到对应抽查帧，按原片名核对。常规自检无需每组都加 `--hold` 或 `--check`。续跑时可从 `prepared/check_XXXX/manifest.json` 查找。需要修正就修改 `work` 中的草稿，再次提交同组。检查通过并完成组内推荐后执行第二条命令，复用已保存的评分和蒙版，无需再次加载 SAM。`--check` 只附带检查图，不改变推荐和发布条件。
 
 ```powershell
 & $py -X utf8 -m tools.workflow submit $task --group 1 --hold
@@ -193,7 +215,7 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 
 每次发布先在输出目录旁暂存整组照片并核对文件，再按最终组移动完整子目录。`progress.json` 原子替换成功后，整次提交才生效。进程意外退出时，再次打开任务会按 `publishing.json` 恢复，已提交的目录不会被撤回。分割或评分失败且没有待发布快照时，修正草稿后重新 `submit`。已评分但未出图的旧任务可按 `pending_group` 逐组 `publish`。旧版已完成的任务可以直接返工。
 
-提交、发布和汇总均检查原片大小及修改时间。原片发生变化、目标目录归属不符或新组名被占用时，先排查原因。不要直接编辑快照、进度或历史输出。
+提交、发布和汇总均检查原片大小及修改时间。原片发生变化、目标目录归属不符或新组名被占用时，先排查原因。除指定的推荐草稿外，不要直接编辑快照、进度或历史输出。
 
 ## 返工和组号
 
@@ -221,4 +243,4 @@ Spec 由 Agent 在审片时读取，命令行不解析 Markdown。已有请求�
 
 - `final_groups.json` 和 `burst_list.txt` 仅包含每个初始组的最新有效版本。统计时按清单读取，避免遍历目录重复计入旧版。旧汇总存于任务目录的 `summaries`。
 - `reviewed.txt` 为 Agent 补切后、主体补切前的清单。`scores_XXXX.json` 和 `manifest_XXXX.json` 按当前清单的 `burst_id` 编排。`snapshot_burst_id` 保留发布时的请求编号，与快照和当时的评分图 XMP 对应。
-- 评分含义、EXIF 摘要和 XMP 读取命令见[评分说明](sharpness.md)。本流程到评分图为止，尚无自动推荐清单或 Lightroom 写回。
+- 评分含义、EXIF 摘要和 XMP 读取命令见[评分说明](sharpness.md)。使用[组内推荐](#组内推荐)时，另有当前版本的推荐清单。暂不写回 Lightroom。

@@ -40,7 +40,7 @@ class ReferenceTests(unittest.TestCase):
             Image.fromarray(image).save(self.root / name)
         listing = base / "list.txt"
         write_bursts(listing, [self.names])
-        initialize(self.root, self.task, self.output, source=listing, preview_side=160,
+        initialize(self.root, self.task, self.output, selection=False, source=listing, preview_side=160,
                    min_subject_similarity=None)
         self.flow = Workflow(self.task)
         self.plan = self.flow.next()

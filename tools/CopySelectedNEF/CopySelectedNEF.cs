@@ -6,7 +6,6 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -120,36 +119,31 @@ public sealed class NefPlan
         string final = Path.Combine(Output, Path.GetFileName(source));
         Directory.CreateDirectory(Output);
         string temp = Path.Combine(Output, ".nef-" + Guid.NewGuid().ToString("N") + ".part");
-        bool created = false;
-        try
+        // Keep the source stable while Windows copies it and we verify both files.
+        using (var input = File.OpenRead(source))
         {
-            using (var input = File.OpenRead(source))
-            using (var hash = SHA256.Create())
+            File.Copy(source, temp, overwrite: false);
+            try
             {
-                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                // File.Copy can inherit a card's read-only flag. Only change the new copy.
+                var staged = new FileInfo(temp);
+                if (staged.IsReadOnly) staged.IsReadOnly = false;
+                using (var copy = staged.Open(FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                using (var hash = SHA256.Create())
                 {
-                    created = true;
-                    byte[] buffer = new byte[1024 * 1024];
-                    int n;
-                    while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
-                    {
-                        hash.TransformBlock(buffer, 0, n, null, 0);
-                        output.Write(buffer, 0, n);
-                    }
-                    hash.TransformFinalBlock(buffer, 0, 0);
-                    output.Flush(true);
-                }
-                using (var copy = File.OpenRead(temp))
-                using (var verify = SHA256.Create())
-                    if (!hash.Hash.SequenceEqual(verify.ComputeHash(copy)))
+                    copy.Flush(true);
+                    if (!hash.ComputeHash(input).SequenceEqual(hash.ComputeHash(copy)))
                         throw new IOException("副本校验失败");
-                File.SetLastWriteTimeUtc(temp, File.GetLastWriteTimeUtc(source));
+                }
                 // Same-directory rename refuses to overwrite even if a file appeared after preview.
                 File.Move(temp, final);
-                created = false;
+            }
+            catch
+            {
+                File.Delete(temp);
+                throw;
             }
         }
-        finally { if (created) File.Delete(temp); }
     }
 }
 

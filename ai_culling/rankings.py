@@ -55,8 +55,11 @@ def with_rankings(scores: dict, key_weights: dict | None = None) -> dict:
     # weight still applies. An unavailable positive-weight feature has no score.
     names.update(r["region_id"] for frame in frames for r in frame.get("empty_regions", [])
                  if r["region_type"] == "key")
+    # Preserve the source of equal weights across re-ranking and saved-report renders.
+    defaulted = False
     if key_weights is None:
         key_weights = scores.get("key_weights") or None
+        defaulted = key_weights is None or scores.get("key_weights_defaulted", False)
     weights = normalized_weights(key_weights, names)
     active = [name for name in weights if weights[name] > 0]
     groups = []
@@ -70,6 +73,10 @@ def with_rankings(scores: dict, key_weights: dict | None = None) -> dict:
                        "key_maxima": maxima})
     result = {**scores, "key_weights": weights, "frames": frames,
               "key_maxima": groups[0]["key_maxima"] if len(groups) == 1 else {}}
+    if weights and defaulted:
+        result["key_weights_defaulted"] = True
+    else:
+        result.pop("key_weights_defaulted", None)
     if any("subject_group" in frame for frame in frames):
         result["subject_groups"] = groups
     return result

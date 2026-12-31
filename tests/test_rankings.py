@@ -74,6 +74,17 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(result, with_rankings(result))
         self.assertIsNone(result["frames"][0]["weighted_key_score"])
 
+    def test_equal_weight_provenance_survives_reopen_until_explicit_override(self):
+        raw = {"frames": [frame(1, 3, 4, a=2, b=3)]}
+        defaulted = with_rankings(raw)
+        self.assertTrue(defaulted["key_weights_defaulted"])
+        self.assertEqual(with_rankings(defaulted), defaulted)
+        explicit = with_rankings(defaulted, {"a": 1, "b": 1})
+        self.assertNotIn("key_weights_defaulted", explicit)
+        self.assertEqual(explicit["frames"], defaulted["frames"])
+        self.assertEqual(with_rankings(explicit), explicit)
+        self.assertNotIn("key_weights_defaulted", with_rankings({"frames": [frame(1, 1, None)]}))
+
     def test_validate_burst_weights(self):
         request = {"burst_id": 1, "regions": frame(1, 1, 1, a=2, b=4)["region_scores"]}
         for weights in [None, [], {}, {"a": 2}, {"a": 2, "c": 3}, {"a": 0, "b": 0},

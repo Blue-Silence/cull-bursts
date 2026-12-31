@@ -12,6 +12,7 @@ from zipfile import ZipFile
 from PIL import Image, ImageChops, ImageDraw, ImageOps, JpegImagePlugin, TiffImagePlugin, TiffTags
 
 from ai_culling.region_previews import get_region_previews, write_region_preview_zip
+from ai_culling.score_labels import _percent, _weight_notice
 from ai_culling.score_metadata import read_score_metadata
 from ai_culling.sharpness import score_burst
 from tools.get_region_previews import main as render
@@ -90,6 +91,68 @@ class ScorePreviewTests(unittest.TestCase):
             self.assertEqual([s["count"] for s in body], [3] * 3)
             self.assertEqual(frames[2]["regions"][1]["score"], {"rank": 2, "count": 2, "tenengrad": 0})
             self.assertEqual(len(frames[0]["regions"][1]["preview_contours"]), 2)
+
+    def _drawn_text(self, regions, weights=None):
+        scores = score_burst(self.root, self.groups, 1, regions, min_subject_similarity=None,
+                             key_weights=weights)
+        saved = deepcopy(scores)
+        previews = get_region_previews(self.root, self.groups, 1, regions, max_side=750,
+                                       scores=scores)
+        rows = []
+        with patch.object(ImageDraw.ImageDraw, "text", autospec=True) as draw:
+            for _, records in previews:
+                rows.append([call.args[2] for call in draw.call_args_list])
+                for r in records:
+                    self.assertIn(r["region_id"], {row["region_id"] for row in regions})
+                draw.reset_mock()
+        self.assertEqual(scores, saved)
+        return rows
+
+    def test_weighted_labels_missing_part_and_zero_weight(self):
+        regions = self.regions + [
+            {"frame_id": n, "region_type": "key", "region_id": "edge", "box": [425, 220, 466, 300]}
+            for n in (1, 2, 3)
+        ] + [{"frame_id": 1, "region_type": "key", "region_id": "extra", "box": [280, 280, 310, 300]}]
+        a, b, c = self._drawn_text(regions, {"编号": 3, "edge": 1, "extra": 0})
+        self.assertIn("body", a)
+        self.assertIn("edge (25%)", a)
+        self.assertIn("extra (0%)", a)
+        self.assertTrue(any(s.endswith("(75%)") for s in a))
+        self.assertTrue(any("75%" in s and s.startswith(("缺失权重", "Missing")) for s in b))
+        for texts in (a, c):
+            self.assertFalse(any(s.startswith(("缺失权重", "Missing", "未指定权重", "Using default")) for s in texts))
+
+    def test_exclusion_notice_counts_only_unavailable_positive_keys(self):
+        regions = self.regions + [
+            {"frame_id": 1, "region_type": "exclude", "region_id": "cover", "box": [400,260,500,340]},
+            {"frame_id": 3, "region_type": "key", "region_id": "tailmark", "box": [420,210,470,260]},
+            {"frame_id": 1, "region_type": "key", "region_id": "door", "box": [420,210,470,250]},
+        ]
+        a, b, c = self._drawn_text(regions, {"编号": 2, "tailmark": 1, "door": 6})
+        self.assertTrue(any("33.3%" in s and s.startswith(("缺失权重", "Missing")) for s in a))
+        self.assertIn("door (66.7%)", a)
+        self.assertTrue(any("100%" in s for s in b))
+        self.assertTrue(any("66.7%" in s and "door" in s for s in c))
+
+    def test_long_missing_key_names_and_tiny_weights(self):
+        self.assertEqual(_percent(.0002), "<0.1%")
+        self.assertEqual(_percent(.9998), ">99.9%")
+        self.assertEqual(_percent(.9999999999999999), "100%")
+        row = {"key_weights": {"long_feature_name" * 5: .2, "badge": .8}, "region_scores": {}}
+        face = ImageDraw.Draw(Image.new("RGB", (800, 600))).getfont()
+        message, _, _ = _weight_notice(row, False, face, 175)
+        self.assertEqual(message, "Missing 100% · 2 keys")
+        self.assertLessEqual(face.getlength(message), 175)
+
+    def test_default_notice_missing_priority_and_general_only(self):
+        a, b, _ = self._drawn_text(self.regions)
+        def default_notice(text):
+            return text.startswith(("未指定权重", "Using default"))
+        self.assertTrue(any(map(default_notice, a)))
+        self.assertFalse(any(map(default_notice, b)))
+        self.assertTrue(any("100%" in s and s.startswith(("缺失权重", "Missing")) for s in b))
+        general = self._drawn_text(self.regions[:3])
+        self.assertFalse(any(default_notice(s) or "%" in s for texts in general for s in texts))
 
     def test_optional_paths_saved_results_and_overwrite_protection(self):
         report = self.base / "scores.json"

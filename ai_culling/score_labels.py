@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from functools import lru_cache
-from math import hypot, isfinite
+from math import fsum, hypot, isfinite
 from pathlib import Path
 
 import cv2
@@ -60,7 +60,8 @@ def ranked_frames(scores: dict, burst_id: int, items: list) -> dict[int, dict]:
             if not isfinite(details[name]["tenengrad"]):
                 raise ValueError(f"{source} 区域 {name} 的分数无效")
             by_region[frame.get("subject_group", 1), kind, name].append(details[name])
-        ranked[index] = {**frame, "region_scores": details}
+        ranked[index] = {**frame, "region_scores": details, "key_weights": scores["key_weights"],
+                         "key_weights_defaulted": scores.get("key_weights_defaulted", False)}
         if "group_name" in frame:
             parts = scores.get("subject_groups", [])
             members = parts[frame["subject_group"] - 1]["frame_ids"] if parts else frames
@@ -87,6 +88,35 @@ def _font(size: int, bold: bool, chinese: bool):
         except OSError:
             pass
     return None if chinese else ImageFont.load_default(size=size)
+
+
+def _percent(weight: float) -> str:
+    if 0 < weight < 0.001:
+        return "<0.1%"
+    if 0.999 < weight < 1 - 1e-12:
+        return ">99.9%"
+    return f"{weight * 100:.1f}".removesuffix(".0") + "%"
+
+
+def _weight_notice(frame, chinese, font, available):
+    """One line: missing positive-weight parts take priority over default weights."""
+    weights = frame.get("key_weights")
+    if not weights:
+        return None
+    measured = {name for name, row in frame["region_scores"].items() if row["region_type"] == "key"}
+    missing = [name for name, value in weights.items() if value > 0 and name not in measured]
+    if missing:
+        share = _percent(fsum(weights[name] for name in missing))
+        title = f"缺失权重 {share}" if chinese else f"Missing {share}"
+        names = ", ".join(missing)
+        if not names.isprintable() or (not chinese and not names.isascii()) or (
+                font.getlength(f"{title} · {names}") > available):
+            count = len(missing)
+            names = f"{count} 项" if chinese else ("1 key" if count == 1 else f"{count} keys")
+        return f"{title} · {names}", "#B32D27", WHITE
+    if frame.get("key_weights_defaulted"):
+        return ("未指定权重 · 已等权" if chinese else "Using default weights"), "#FFD166", DARK
+    return None
 
 
 def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
@@ -139,7 +169,8 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
             # All retried keys on a frame use the same inward neighbour.
             sources.append(("邻帧重试" if cn else "Retry via", next(iter(location["via"].values())), RETRY))
     step = round(unit * 1.4)
-    extra = step * (int(bool(group_name)) + len(sources))
+    notice = _weight_notice(frame, bool(cn), label, width - 2 * pad)
+    extra = step * (int(bool(group_name)) + len(sources) + int(bool(notice)))
     height = round(unit * (7.15 + (len(labels) - 3) * 1.62)) + extra
     if width < required or height + left > h:
         return None
@@ -171,6 +202,12 @@ def _header(draw, size: Size, frame, colors, count, total, unit) -> Box | None:
             text = prefix + text
         draw.text((x, y), caption, color, font=label, anchor="lm")
         draw.text((right, y), text, color, font=face, anchor="rm")
+    if notice:
+        message, background, foreground = notice
+        y += step
+        draw.rounded_rectangle((x - pad // 2, y - step // 2, right + pad // 2, y + step // 2),
+                               radius=max(2, pad // 3), fill=background)
+        draw.text((x, y), message, foreground, font=label, anchor="lm")
     y = left + extra + round(unit * 1.95)
     draw.line((x, y, right, y), fill="#425364", width=max(1, unit // 20))
     for i, color in enumerate(accents):
@@ -254,7 +291,16 @@ def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: di
         if not font or not name.isprintable():
             name, font = "", normal
         name = name[:16] + "..." if len(name) > 19 else name
-        width = round(max(font.getlength(name) + 2.2 * unit,
+        tag_width = round(tag_font.getlength(record["label"])) + pad
+        suffix = ""
+        if record["region_type"] == "key":
+            weight = frame["key_weights"][record["region_id"]]
+            suffix = f" ({_percent(weight)})"
+        available = w - tag_width - 3 * pad
+        while name and font.getlength(name + suffix) > available:
+            name = name[:-1]
+        name = (name + suffix).strip()
+        width = round(max(font.getlength(name) + tag_width + pad,
                           bold.getlength(number) + normal.getlength(rank) + unit,
                           unit * 7.2)) + 2 * pad
         width, height = min(width, w), min(round(unit * 3.1), h)

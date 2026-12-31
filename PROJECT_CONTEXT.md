@@ -19,7 +19,7 @@
 - **选片工具。** 所有执行者遵守[白名单](docs/workflow.md#选片工具白名单)。仅用内置终端、文件读写、图片查看和项目 Python/SAM 环境，主 Agent 另可调度 Subagent。禁用 MCP、Node.js、浏览器及间接调用。该约束不改变宿主审批策略。
 - **原片只读。** 逐张查看转正的独立缩略图。锐度在本地读取全分辨率原片，必要时抽查原像素。核心接口为命令行和 JSON，不绑定特定视觉语言模型。
 - **所有 Agent 都遵守[逐帧独立标注](docs/workflow.md#逐帧独立标注)。** 自己指定的框、点、裁切、排除线、主参考特征和失败补标均须看目标帧独立判断。可以复用语义、ID 和权重，禁止组内或跨组复制、变换、插值或批量推算坐标。按组抽查不能代替逐帧判断。
-- **Key 选择与权重。** 所有题材都按[有效细节](spec/general.md#有效细节原则)和[信息独立性](spec/general.md#信息独立性原则)保留可比部位。Agent [按拍摄意图分配权重](spec/general.md#按拍摄意图分配权重)，主次分明时用整数拉开比例，区间仅供参考。提交前按段核对核心和辅助特征的合计占比、漏选和重复加权。某帧失焦但仍能定位时保留原部位和权重。评分仍按原比例归一化、线性加权。
+- **Key 选择与权重。** 所有题材都按[有效细节](spec/general.md#有效细节原则)和[信息独立性](spec/general.md#信息独立性原则)保留可比部位。标注时让[选区边界](spec/general.md#选区边界与跨帧可比性)尽量避开高反差结构，给跨帧定位留出余量。Agent [按拍摄意图分配权重](spec/general.md#按拍摄意图分配权重)，主次分明时用整数拉开比例，区间仅供参考。提交前按段核对核心和辅助特征的合计占比、漏选和重复加权。某帧失焦但仍能定位时保留原部位和权重。评分仍按原比例归一化、线性加权。
 - **区域与定位。** 工作流优先用[紧凑草稿](docs/workflow.md#紧凑标注)和扁平顶点。Direct 和可选 SAM 3.1 可混用。逐张独立分割，同帧统一扣除排除区。稳定部位只交给[本地 D](design/feature-localization.md)跨帧定位，默认[两轮标注](design/decisions/005-reference-prescore.md)。第一轮只填 `locate_keys.subject` 和各帧主体、排除区，`key_reference` 每段只推荐一张主体最锐的预览。Agent 可改选同段其他帧。第二轮补实际参考帧、模板及权重，复用主体蒙版。标注与[模板核对](design/decisions/006-template-review.md)禁止二次缩小。`reference_review` 每段只画实际主参考一张，Agent 逐项核实后以 `--approve-reference` 确认，再启动 D。定位最多一次内侧邻帧重试。`key_review` 由 Agent 逐项看图补标。
 - **评分和发布。** 先初分，再按拍摄意图和主体相似度补切。仅在最终组内排名。Tenengrad 为主，拉普拉斯方差辅助复核，[Reblur 暂停参与决策](design/decisions/001-reblur.md)。美学独立记录。初始组完成即发布，返工保留永久序号与历史版本。`finalize` 只校验和汇总有效结果。
 - **组内推荐。** 新任务默认在每个最终多张组给 1 张首选，算上备选累计 25%，再含次备选累计 50%。比例可调。评分后若 `pending` 带 `selection_file`，Agent 读 `selection_context` 填档位与理由并立即发布。单张跳过，可选 `--no-selection`。见[决策 007](design/decisions/007-selections.md)。

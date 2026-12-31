@@ -2,6 +2,8 @@
 
 从同一组连拍中找出**指定部位细节保留最好**的照片。拍鸟时可以比较眼睛和头部羽毛，拍飞机时可以比较驾驶舱或机身文字。最终由摄影师复核。
 
+[技术设计](design/README.md) · [架构与数据流](design/architecture.md) · [验证记录](design/validation.md) · [开发交接](PROJECT_CONTEXT.md)
+
 ## 直接让 Agent 选片
 
 任何能查看图片、读写任务文件并执行本地命令的 Agent 都可按[逐组工作流](docs/workflow.md)选片。核心接口是命令行和 JSON，无需绑定特定的视觉语言模型、厂商或版本。以下用 Codex 举例。
@@ -187,6 +189,7 @@ $photos = '..\sample'
 - [分组规则及手工编辑](docs/burst-list.md)
 - [示例清单](examples/burst_list.example.txt)
 - [工具开发顺序](tools/README.md)
-- [设计决定、进度与待讨论问题](PROJECT_CONTEXT.md)
+- [模块设计与决策记录](design/README.md) · 分组、蒙版、定位、评分、断点恢复和导出
+- [开发进度与待讨论问题](PROJECT_CONTEXT.md)
 
 实拍照片、预览缓存和个人选片结果放在仓库外。

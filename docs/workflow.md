@@ -1,5 +1,7 @@
 # 让 Agent 逐组完成选片
 
+[任务状态与发布事务](../design/workflow.md) · [Agent 标注职责](../design/agent.md) · [特征定位算法](../design/feature-localization.md)
+
 任何能看图、读写任务文件和调用本地命令的 Agent 都可按本文执行。工作流使用命令行和 JSON，不依赖特定视觉语言模型、厂商或版本。使用 Codex 时可复制[选片指令模板](../examples/codex_prompts.md)。新建任务填写照片目录，续跑和返工填写 `.culling` 任务目录。
 
 已有手工分组清单时，可以这样让 [cull-bursts](../.agents/skills/cull-bursts/SKILL.md) 新建任务。

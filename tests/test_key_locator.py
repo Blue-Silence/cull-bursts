@@ -17,6 +17,7 @@ from ai_culling.regions import read_region_request
 from ai_culling.score_metadata import read_score_metadata
 from ai_culling.workflow import Workflow, initialize
 from ai_culling.workflow_exports import load, replace_json
+from tests.reference_checks import submit_checked
 
 
 class LocatorTests(unittest.TestCase):
@@ -76,7 +77,7 @@ class LocatorTests(unittest.TestCase):
         draft = self.draft()
         with patch("ai_culling.workflow.score_burst", side_effect=AssertionError("premature score")), \
              patch("ai_culling.sam31.Sam31", side_effect=AssertionError("Direct loaded SAM")):
-            result = self.flow.submit(1)
+            result = submit_checked(self.flow, 1)
         self.assertEqual(result["state"], "key_review")
         self.assertIn("本帧独立", result["action"])
         self.assertIn("禁止从其他帧", result["action"])
@@ -122,7 +123,7 @@ class LocatorTests(unittest.TestCase):
         self.draft(sam=True)
         with patch("ai_culling.sam31.Sam31") as model:
             model.return_value.return_value = [Image.new("1",(440,140),1)]
-            first = self.flow.submit(1)
+            first = submit_checked(self.flow, 1)
             self.assertEqual(model.return_value.call_count,5)
         info, = first["key_reviews"]
         self.assertEqual(info["located"], 5)
@@ -147,7 +148,7 @@ class LocatorTests(unittest.TestCase):
 
     def test_manual_key_wins_and_draft_change_invalidates_review(self):
         draft = self.draft()
-        prior = self.flow.submit(1)
+        prior = submit_checked(self.flow, 1)
         self.assertEqual(prior["state"],"key_review")
         manual = dict(frame_id=3,source=self.names[2],preview_size=[600,300],
                       region_id="text",region_type="key",box=[371,151,413,186])
@@ -160,7 +161,7 @@ class LocatorTests(unittest.TestCase):
     def test_no_fallback_on_visible_features_and_partial_review(self):
         self.draft()
         with patch("ai_culling.key_locator._match", return_value=(None, "试验拒绝")) as matcher:
-            result = self.flow.submit(1)
+            result = submit_checked(self.flow, 1)
         info, = result["key_reviews"]
         self.assertEqual(info["located"], 0)
         self.assertEqual(len(info["review"]), 6)
@@ -197,7 +198,7 @@ class LocatorTests(unittest.TestCase):
                                                               "reference_frame_id":1})
         replace_json(Path(plan["parts"][1]["request"]), request)
         with patch("ai_culling.workflow.score_burst",side_effect=AssertionError("premature score")):
-            result = self.flow.submit(1)
+            result = submit_checked(self.flow, 1)
         info, = result["key_reviews"]
         row, = info["review"]
         self.assertEqual((info["burst_id"], row["frame_id"], row["source"]), (2,2,self.names[2]))
@@ -209,7 +210,7 @@ class LocatorTests(unittest.TestCase):
         first = next(r for r in draft["regions"] if r["region_id"]=="text")
         first["box"] = [430,150,435,155]
         replace_json(self.path, draft)
-        info, = self.flow.submit(1)["key_reviews"]
+        info, = submit_checked(self.flow, 1)["key_reviews"]
         self.assertEqual(info["located"],3)
         self.assertEqual([row["frame_id"] for row in info["review"]],[2,3,4])
         self.assertTrue(all("过小" in row["reason"] for row in info["review"]))
@@ -219,7 +220,7 @@ class LocatorTests(unittest.TestCase):
         body = next(r for r in draft["regions"] if r["frame_id"] == 3 and r["region_id"] == "body")
         body["box"] = [150,70,290,210]
         replace_json(self.path,draft)
-        result = self.flow.submit(1)
+        result = submit_checked(self.flow, 1)
         info, = result["key_reviews"]
         path = Path(info["review_file"])
         answers = load(path)
@@ -264,7 +265,7 @@ class LocatorTests(unittest.TestCase):
             return _locate(images, poses, frames, base, anchor, j, i)
 
         with patch("ai_culling.key_locator._locate", side_effect=miss_ends):
-            held = self.flow.submit(1, hold=True)
+            held = submit_checked(self.flow, 1, hold=True)
         self.assertEqual(held["state"], "pending")
         info = held["reports"][0]["key_location"]
         self.assertEqual((info["retried"], info["rescued"], info["reviewed"]), (2, 2, 0))
@@ -343,10 +344,10 @@ class LocatorTests(unittest.TestCase):
 
     def test_reference_change_invalidates_review_cache(self):
         draft = self.draft()
-        first = self.flow.submit(1)["key_reviews"][0]
+        first = submit_checked(self.flow, 1)["key_reviews"][0]
         draft["locate_keys"]["reference_frame_id"] = 5
         replace_json(self.path, draft)
-        second = self.flow.submit(1)["key_reviews"][0]
+        second = submit_checked(self.flow, 1)["key_reviews"][0]
         self.assertNotEqual(first["review_file"], second["review_file"])
         self.assertEqual(second["reference"]["source"], self.names[4])
         self.assertEqual(second["retries"][0]["via"]["source"], self.names[3])

@@ -266,6 +266,36 @@ def _place(record, size, width, height, unit, grid, occupied):
     return best[1:]
 
 
+def draw_template_labels(image: Image.Image, records: list[dict], color: str) -> None:
+    """Keep labels clear of the details being checked, including small adjacent templates."""
+    w, h = image.size
+    unit = max(10, min(26, round(max(w, h) / 90)))
+    draw = ImageDraw.Draw(image)
+    grid, occupied, labels = _coverage(image.size, records), [], []
+    # A misplaced box may leave the true detail just outside its outline.
+    # Prefer labels beyond the cluster of templates, even for that first, imperfect draft.
+    hull = cv2.convexHull(cv2.findNonZero(grid))
+    cv2.fillConvexPoly(grid, hull, 6)
+    grid = cv2.dilate(grid, np.ones((unit, unit), np.uint8))
+    for record in records:
+        name = record["region_id"]
+        font = _font(unit, True, not name.isascii())
+        text = record["label"]
+        if font and name.isprintable() and font.getlength(text + " " + name) < min(w - unit, 14 * unit):
+            text += " " + name
+        else:
+            font = _font(unit, True, False)
+        width, height = min(w, round(font.getlength(text)) + unit), min(h, round(unit * 1.6))
+        box, anchor, end = _place(record, image.size, width, height, unit, grid, occupied)
+        occupied.append(box)
+        draw.line((anchor, end), fill=DARK, width=3)
+        draw.line((anchor, end), fill=color, width=1)
+        labels.append((box, text, font))
+    for (x, y, r, b), text, font in labels:
+        draw.rounded_rectangle((x, y, r - 1, b - 1), radius=unit // 4, fill=DARK, outline=color)
+        draw.text(((x + r) // 2, (y + b) // 2), text, color, font=font, anchor="mm")
+
+
 def draw_scores(image: Image.Image, records: list[dict], frame: dict, colors: dict,
                 count: int, total: int) -> None:
     w, h = image.size

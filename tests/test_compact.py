@@ -12,6 +12,7 @@ from ai_culling.workflow import Workflow, initialize
 from ai_culling.workflow_drafts import read_draft
 from ai_culling.workflow_exports import load, replace_json
 from ai_culling.workflow_keys import _corrections
+from tests.reference_checks import submit_checked
 
 
 class CompactTests(unittest.TestCase):
@@ -88,7 +89,7 @@ class CompactTests(unittest.TestCase):
         expanded = self.parse(compact)
         with patch("ai_culling.sam31.Sam31") as sam:
             sam.return_value.return_value = [Image.new("1",(360,160),1)]
-            result = self.flow.submit(1, hold=True)
+            result = submit_checked(self.flow, 1, hold=True)
             self.assertEqual(sam.return_value.call_count,3)
         self.assertEqual(result["state"], "pending")
         self.assertEqual(result["reports"][0]["key_location"]["located"],2)

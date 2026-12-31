@@ -40,7 +40,7 @@ def _parser() -> argparse.ArgumentParser:
                       default="jpeg", help="全尺寸评分照片格式，默认 JPEG 质量 100、4:4:4")
     status = commands.add_parser("status", help="查看进度和下一步")
     review = commands.add_parser("next", help="准备当前组，重复读取可刷新补切后的帧号")
-    submit = commands.add_parser("submit", help="按段推荐最锐主参考 key_reference，补 Key 后再提交定位、评分并导出")
+    submit = commands.add_parser("submit", help="推荐主参考 key_reference，核对模板 reference_review 后定位、评分并导出")
     publish = commands.add_parser("publish", help="发布抽查通过的组或重试导出，不重新分割和评分")
     final = commands.add_parser("finalize", help="校验导出结果并汇总最新清单，不渲染照片")
     for sub in (status, review, submit, publish, final):
@@ -52,6 +52,8 @@ def _parser() -> argparse.ArgumentParser:
     submit.add_argument("--checkpoint", type=Path, default=os.getenv("SAM31_CHECKPOINT"),
                         help="可选本地 SAM 3.1 权重，默认读取 SAM31_CHECKPOINT")
     submit.add_argument("--check", action="store_true", help="额外保存 1024 像素的评分缩略图供抽查")
+    submit.add_argument("--approve-reference", nargs="+", metavar="ID",
+                        help="Agent 看过原尺寸带框图并逐项确认后填写 reference_review 中的 review_id，可多段一起确认")
     submit.add_argument("--confirm-keys", action="store_true", help="逐帧独立核实原框准确后确认偏移误报，不能跳过 D 复核")
     submit.add_argument("--hold", action="store_true", help="生成抽查图，等 publish 再导出全尺寸照片")
     publish.add_argument("--group", type=_frames, required=True, help="待发布的初始组号")

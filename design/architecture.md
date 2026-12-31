@@ -15,7 +15,9 @@ flowchart TD
     R --> G[Direct 或本地 SAM 主体]
     G --> C[扣除排除区后推荐一张最锐主体]
     C --> H[Agent 核实或换帧并标注 Key]
-    H --> D[用排除前主体估计姿态与定位 Key]
+    H --> V[逐项核对主参考模板]
+    V -->|修正| H
+    V -->|确认| D[用排除前主体估计姿态与定位 Key]
     D -->|需要复核| F[目标帧独立补标或注明不可见]
     D --> M[对 General 和 Key 统一扣除 Exclude]
     F --> M

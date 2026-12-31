@@ -1,14 +1,19 @@
 """One native-resolution subject recommendation per D segment, before drawing Keys."""
 
 import hashlib
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from PIL import Image
+
 from .archives import new_folder, new_zip
+from .key_locator import validate_rule
+from .region_previews import draw_template_preview
 from .regions import group_regions, read_region_request
 from .sharpness import subject_tenengrad
-from .workflow_exports import load, save
+from .workflow_exports import load, replace_json, save
 
 
 def checkpoint_id(checkpoint):
@@ -79,15 +84,64 @@ def recommend(root, work, groups, request, checkpoint, segment):
         with new_folder(path.parent) as folder:
             save(folder / path.name, dict(subject=subject, **best))
     best = load(path)
+    if names[best["frame_id"] - 1] != best["source"]:
+        raise ValueError("主参考与当前缩略图清单不符")
+    preview, size = _thumbnail(work, best["source"])
+    return dict(burst_id=number, **best, preview=str(preview), preview_size=size)
+
+
+def _thumbnail(work, source):
     frames = load(work / "thumbnails" / "manifest.json")["frames"]
-    matches = [f for f in frames if f["source"] == best["source"]]
-    if len(matches) != 1 or names[best["frame_id"] - 1] != best["source"]:
+    matches = [f for f in frames if f["source"] == source]
+    if len(matches) != 1:
         raise ValueError("主参考与当前缩略图清单不符")
     image = matches[0]
     preview = (work / "thumbnails" / image["preview"]).resolve(strict=True)
     if preview.parent != (work / "thumbnails").resolve():
         raise ValueError("缩略图路径越界")
-    return dict(burst_id=number, **best, preview=str(preview), preview_size=image["preview_size"])
+    return preview, image["preview_size"]
+
+
+def review_templates(work, groups, request, approvals):
+    """Bind visual sign-off to the actual reference image and the geometry D will propagate."""
+    draft = request.copy()
+    rule = draft.pop("locate_keys")
+    number = draft["burst_id"]
+    names = groups[number - 1]
+    list(group_regions(groups, **draft, allow_sam31=True))
+    validate_rule(draft, names, rule)
+    ref = rule["reference_frame_id"]
+    source = names[ref - 1]
+    preview, size = _thumbnail(work, source)
+    selected = {r["region_id"]: r for r in draft["regions"] if r["frame_id"] == ref}
+    templates = [selected[k] for k in rule["keys"]]
+    if any(r.get("source") != source or r.get("preview_size") != size for r in templates):
+        raise ValueError("主参考模板的 source 和 preview_size 必须与本段实际预览一致")
+    data = preview.read_bytes()
+    identity = cache_digest("template-1", str(work), number, names, rule, templates, size,
+                            hashlib.sha256(data).hexdigest())
+    folder = work / f"template_{number:04d}_{identity}"
+    path = folder / "reference.jpg"
+    receipt = folder / "approved.json"
+    if not folder.exists():
+        with new_folder(folder) as stage:
+            with Image.open(io.BytesIO(data)) as original:
+                if list(original.size) != size:
+                    raise ValueError("主参考预览尺寸被更改，请核对原始缩略图")
+                image = original.convert("RGB")
+            draw_template_preview(image, templates)
+            image.save(stage / path.name, quality=97, subsampling=0)
+    elif receipt.exists() and load(receipt)["review_id"] == identity:
+        return None
+    else:
+        with Image.open(path) as check:
+            if list(check.size) != size:
+                raise ValueError(f"主参考核对图尺寸已变化，请恢复原尺寸文件：{path}")
+        if identity in approvals:
+            replace_json(receipt, dict(review_id=identity, frame_id=ref, source=source))
+            return None
+    return dict(burst_id=number, frame_id=ref, source=source, preview=str(path), preview_size=size,
+                keys=rule["keys"], review_id=identity)
 
 
 def resolve_masks(destination, work, names, request, checkpoint, segment):

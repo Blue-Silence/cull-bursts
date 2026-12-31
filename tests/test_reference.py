@@ -1,6 +1,9 @@
 """Two rounds of annotation must not double inference or advance the task early."""
 
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -14,6 +17,8 @@ from ai_culling.sharpness import score_burst
 from ai_culling.workflow import Workflow, initialize
 from ai_culling.workflow_drafts import read_draft
 from ai_culling.workflow_exports import load, replace_json
+from tests.reference_checks import submit_checked
+from tools.workflow import main
 
 
 class ReferenceTests(unittest.TestCase):
@@ -78,7 +83,7 @@ class ReferenceTests(unittest.TestCase):
         report = score_burst(self.root, [self.names], 1, selected, min_subject_similarity=None)
         self.assertEqual(ref["tenengrad"], report["frames"][4]["general_sharpness"]["tenengrad"])
         self.complete(draft, 2)
-        published = Workflow(self.task).submit(1)
+        published = submit_checked(Workflow(self.task), 1)
         info = published["reports"][0]["key_location"]
         self.assertEqual(info["reference"], {"frame_id": 2, "source": self.names[1]})
         self.assertEqual(info["recommendation"]["frame_id"], 5)
@@ -105,7 +110,7 @@ class ReferenceTests(unittest.TestCase):
             changed, = Workflow(self.task).submit(1)["references"]
             self.assertEqual(changed["frame_id"], 1)
             self.complete(draft, changed["frame_id"])
-            result = Workflow(self.task).submit(1, hold=True)
+            result = submit_checked(Workflow(self.task), 1, hold=True)
             self.assertEqual(result["state"], "pending")
             folder = Path(result["prepared"])
             req = read_region_request(folder / "regions_0001.zip")
@@ -141,7 +146,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(ref["frame_id"], 3)
         self.complete(draft, 3)
         with patch("ai_culling.key_locator._match", return_value=(None, "试验拒绝")):
-            got = Workflow(self.task).submit(1)
+            got = submit_checked(Workflow(self.task), 1)
         self.assertEqual(got["state"], "key_review")
         path = Path(got["key_reviews"][0]["review_file"])
         fixes = load(path)
@@ -166,7 +171,7 @@ class ReferenceTests(unittest.TestCase):
             draft["key_weights"]["manual"] = 1
             replace_json(self.path, draft)
             model.return_value.return_value = [Image.new("1", (70, 50), 1)]
-            result = Workflow(self.task).submit(1, hold=True)
+            result = submit_checked(Workflow(self.task), 1, hold=True)
             self.assertEqual(model.return_value.call_count, 6)
         bundle = read_region_request(Path(result["prepared"]) / "regions_0001.zip")
         masks = [r["mask"].metadata for r in bundle["regions"] if "mask" in r]
@@ -205,6 +210,76 @@ class ReferenceTests(unittest.TestCase):
         self.assertNotIn("key_location", result["reports"][0])
         req = read_region_request(Path(result["prepared"]) / "regions_0001.zip")
         self.assertEqual(sum("mask" in r for r in req["regions"]), 4)
+
+    def test_actual_reference_review_blocks_d_and_requires_fresh_approval_after_edit(self):
+        draft = self.draft()
+        replace_json(self.path, draft)
+        self.assertEqual(self.flow.submit(1)["references"][0]["frame_id"], 5)
+        self.complete(draft, 2)
+        original = Path(self.plan["parts"][0]["frames"][1]["preview"])
+        data = original.read_bytes()
+        with patch("ai_culling.workflow_keys.locate_keys", side_effect=AssertionError("premature D")), \
+             patch("ai_culling.workflow.score_burst", side_effect=AssertionError("premature scoring")):
+            first = self.flow.submit(1, confirm_keys=True)
+            self.assertEqual(first["state"], "reference_review")
+            item, = first["reference_reviews"]
+            self.assertEqual((item["frame_id"], item["source"], item["keys"]), (2, self.names[1], ["logo"]))
+            self.assertEqual(original.read_bytes(), data)
+            with Image.open(item["preview"]) as check:
+                self.assertEqual(check.size, (160, 100))
+                self.assertGreater(np.asarray(check)[:, :, 0].max(), 200)
+                self.assertTrue(np.any(np.ptp(np.asarray(check), axis=2) > 80))
+            self.assertFalse(self.flow.pending.exists())
+            self.assertFalse(self.output.exists())
+            with patch("ai_culling.workflow_reference.draw_template_preview", side_effect=AssertionError("redraw")):
+                self.assertEqual(Workflow(self.task).submit(1), first)
+            draft["frames"][self.names[1]]["key"]["logo"]["box"] = [29, 49, 50, 68]
+            replace_json(self.path, draft)
+            edited, = self.flow.submit(1, approve_reference=[item["review_id"]])["reference_reviews"]
+            self.assertNotEqual(edited["review_id"], item["review_id"])
+            self.complete(self.draft(), 5)
+            changed, = self.flow.submit(1, approve_reference=[edited["review_id"]])["reference_reviews"]
+            self.assertEqual(changed["frame_id"], 5)
+            self.assertNotEqual(changed["review_id"], edited["review_id"])
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            code = main(["submit", str(self.task), "--group", "1", "--hold",
+                         "--approve-reference", changed["review_id"]])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stream.getvalue())["state"], "pending")
+
+    def test_review_is_per_segment_and_any_unchecked_segment_blocks_the_group(self):
+        parts = [self.names[:2], self.names[2:]]
+        Path(self.plan["list"]).write_text("\n\n".join("\n".join(p) for p in parts), encoding="utf-8")
+        for segment, names in zip(self.flow.next()["parts"], parts, strict=True):
+            draft = self.draft(names=names)
+            draft["locate_keys"].update(keys=["logo"], reference_frame_id=1)
+            draft["frames"][names[0]]["key"] = {"logo": {"circle": [40, 58, 9]}}
+            replace_json(Path(segment["request"]), draft)
+        with patch("ai_culling.workflow_keys.locate_keys", side_effect=AssertionError("premature D")):
+            first, second = self.flow.submit(1)["reference_reviews"]
+            self.assertEqual([first["burst_id"], second["burst_id"]], [1, 2])
+            self.assertEqual(second["source"], self.names[2])
+            partial = self.flow.submit(1, approve_reference=[first["review_id"]])
+            self.assertEqual(partial["reference_reviews"], [second])
+            self.assertFalse(self.output.exists())
+        done = Workflow(self.task).submit(1, hold=True, approve_reference=[second["review_id"]])
+        self.assertEqual(done["state"], "pending")
+        self.assertEqual(len(done["reports"]), 2)
+
+    def test_declared_or_resaved_thumbnails_cannot_shrink_the_reference(self):
+        self.complete(self.draft(), 1)
+        request = read_draft(self.path, 1, self.names, self.path.parent / "thumbnails")
+        key = next(r for r in request["regions"] if r["region_type"] == "key")
+        key["preview_size"] = [80, 50]
+        replace_json(self.path, request)
+        with self.assertRaisesRegex(ValueError, "preview_size"):
+            self.flow.submit(1)
+        self.complete(self.draft(), 1)
+        item, = self.flow.submit(1)["reference_reviews"]
+        Image.new("RGB", (80, 50)).save(item["preview"])
+        with self.assertRaisesRegex(ValueError, "尺寸"):
+            self.flow.submit(1, approve_reference=[item["review_id"]])
 
     def test_reject_incomplete_or_empty_subject_and_unfinished_rule(self):
         for kind in ("missing", "empty", "key", "wrong"):

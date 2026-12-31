@@ -12,7 +12,7 @@ description: 用 AI 选片项目逐组审阅本地 JPEG 或 8 位 PNG 连拍，�
 所有 Agent 均须遵守，包括首次选片、续跑、复核和返工。
 
 - **凡由 Agent 指定的位置和边界，必须打开目标帧，依据该帧可见内容独立确定。** 包括 SAM 粗框、采样点、裁切框、Direct 主体和重点区域、孔洞、排除区以及 D 失败后的补标。主参考帧也必须独立看图标注。按组抽查不能替代逐帧判断。
-- **组内、跨段和跨组均禁止从其他帧复制、预测或批量生成坐标。** 不得自行或借助脚本用平移、缩放、旋转、仿射变换、插值等方式推算，也不得先套框再抽查。可复用语义、特征定义、区域 ID 和权重。允许把同一张图的显示坐标换算回其 `preview_size`。
+- **组内、跨段和跨组均禁止从其他帧复制、预测或批量生成坐标。** 不得自行或借助脚本用平移、缩放、旋转、仿射变换、插值等方式推算，也不得先套框再抽查。可复用语义、特征定义、区域 ID 和权重。允许将同帧局部放大的坐标换回 `preview_size`。**标注主参考 Key 和核对带框图时，必须打开工作流给出的完整尺寸预览。禁止二次缩小、拼图，或在小图上估坐标再放大。** 默认预览长边 1536，按任务实际尺寸执行。看不清时从同帧原预览局部放大。
 - 跨帧定位只交给项目工作流的本地算法 D。符合条件的非参考帧 Key 留给 D，不预填猜测值。D 失败直接由 Agent 逐项看本帧重标，禁止另用匹配、跟踪或校准方案。目标帧打不开时先解决读图问题，不得猜测或标为不可见。
 
 ## 在任意 Windows 工作目录定位项目
@@ -61,7 +61,7 @@ $output = 'D:\Photos\flight_review'
 4. 为每个 `part` 在返回的 `request` 路径写一份 UTF-8 区域 JSON，覆盖每一帧。使用 `next` 返回的 `source` 和 `preview_size`，以转正缩略图左上角为原点。保持比较的物理部位和取样标准一致，不要逐帧挑纹理最强的不同位置。
 5. 多帧段有稳定可比的特征时默认按下文「单参考定位与复核」分两轮。首轮把同名主体、排除区和仅含 `subject` 的 `locate_keys` 一起提交。收到 `key_reference` 后默认只打开每段推荐的一张预览，按实际选帧补 Key、权重和定位规则。单张或不走 D 的段一次标完。
 6. 最终提交前按 `spec/general.md` 的「按组自检选区」和对应题材 Spec 自检一次。每个初始组复用首轮缩略图，稳定时查 1 张代表帧，有明显变化再查 1 张风险帧。按段检查归一化后辅助项合计是否冲淡拍摄重点、同一局部是否重复加权。核对漏选、背景混入、固定结构误删，以及主参考帧是否圈全图案和边缘。每张仍需看图、评美学、确定主体和排除区。
-7. 以初始组号 `group` 提交本组所有段。需要发布前抽查时加 `--hold`。核对分段数、缺失值、排名和组名，发布成功后继续 `next`。不要求用户代填 JSON 或逐组确认。
+7. 以初始组号 `group` 提交本组所有段。`reference_review` 时按下文逐项核对实际主参考，确认后才启动 D。需要发布前抽查时加 `--hold`。核对分段数、缺失值、排名和组名，发布成功后继续 `next`。不要求用户代填 JSON 或逐组确认。
 
 ## 选区与权重
 
@@ -96,6 +96,8 @@ $output = 'D:\Photos\flight_review'
 - `state: key_reference` 时尚未发布。`references` 每个待标段只返回主体扣除排除区后 Tenengrad 最高的一张。默认打开它的 `preview`，采用它的 `frame_id`。如果关键图案不可见、有遮挡或姿态不合适，自主从同段 `next` 预览另选，独立查看实际选帧，不固定序号、不必看固定数量的备选。推荐分不用于定权或最终排名。
 - 在对应 `request` 补全下述字段，保留第一轮已有主体和排除区。按原参数重交整组，包括相同的模型路径、`--hold` 或 `--replace`。中断后重交首轮草稿可取回推荐。若需调整主体或排除区，先用修订后的首轮草稿重新取得推荐。
 - 第二轮仅在实际主参考帧标好待定位的 Direct Key，每个模板用单个画内形状，不能用 `union`。紧凑草稿自动补 `preview_size`。在草稿顶层加入 `"locate_keys":{"subject":"body","keys":["badge","number"],"reference_frame_id":2}`。将示例换为实际 ID 和本轮 `next` 给出的段内帧号（从 1 开始）。已手标的同帧 Key 优先。易遮挡或难以稳定对应的特征不列入 `keys`，逐帧独立判断。单张或无可靠主体轴时照常逐张标注。
+- **强制回看主参考。** 收到 `reference_review` 时，逐个打开 `reference_reviews[].preview` 的完整带框图。每个需要 D 的段只核对实际主参考一张。按 `keys` 顺序逐项核实 K1、K2 等框中的内容。检查文字首尾、图案中心、固定边界和机轮，特别留意框在目标旁边却圈中另一块清晰纹理的情况。对照未画框的同帧预览排除引线遮挡。此图只画 D 模板，排除区仍按原流程核对。
+- 发现偏移、目标混淆或漏边时，在对应 `request` 修正本帧，重交查看新图。全部核实后，Agent 在原 `submit` 命令末尾追加 `--approve-reference` 和对应的 `review_id`（多段用空格分隔）。禁止自动回填、跳过看图或让用户代确认。`--confirm-keys` 不能替代这一步。中断后原样重交可查看剩余核对项，已确认的同一模板不用重复看。
 - D 先从主参考独立定位每个缺项。失败时本地只用靠近主参考一侧的相邻帧重试一次，且该帧同一特征必须直接匹配成功。Agent 无需提供相邻帧坐标。查看评分图左上角的主参考文件名，粉色框对应邻帧重试，具体来源见 `frames[].key_location.via`。按组抽查时优先检查重复图案、细小文字和重试位置。
 - `submit` 返回 `state: key_review` 时，本组尚未评分。Agent 逐项打开 `key_reviews` 中的 `review[].preview`，独立定位失败的特征。只在各自的 `review_file` 原条目里补一个 Direct 形状或 `union`，确实不可见才填 `"absent":true`。定位失败或细节模糊本身不足以判缺失。保持条目顺序及标识，无需让用户处理。原样重跑同一条 `submit`，保留原参数和草稿，复用蒙版及已定位特征。中途恢复时对已有草稿重新提交即可查看剩余项。详见 `docs/workflow.md` 的「单参考定位与复核」。
 
@@ -103,7 +105,7 @@ $output = 'D:\Photos\flight_review'
 
 - 旧稿疑似套框或提交提示跨组偏移时，逐张打开本段受影响的照片，独立重标相关部位。只有逐帧确认原框准确时才可用 `--confirm-keys` 确认误报。该参数不能跳过 D 复核。
 - 普通组执行 `& $run workflow submit $task --group 1`。常规自检无需额外生成检查图或重复运行 SAM。把 `1` 替换为初始 `group`。完成主参考标注和必要补标后默认即刻导出。核对 `exported` 和 `output` 下对应目录。用户可在余下组处理时查看照片。`--check` 只额外生成检查图，不暂停发布。
-- 首组、复杂轮廓或多主体场景，先执行 `submit $task --group 1 --hold`。当组有 `sam31` 提示时两轮均可用 `& $run sam workflow submit $task --group 1 --checkpoint $ctx.Checkpoint --hold`。收到 `key_reference` 或 `key_review` 时按上节处理并重交，直到返回 `pending`。从 `prepared` 下 `reports[].checks` 按 `source` 对照本组抽查帧的实际蒙版，优先核实交叠边界、漏选和误删，核对 `exclusion_ids`、`empty_regions` 和补切结果。若仅排除线有误，可复制待发布蒙版 ZIP，在副本 `regions.json` 修正 Direct 项，用 `--request` 重交各段，保留原快照。续跑可读 `prepared/check_XXXX/manifest.json`。独立分割和裁切命令用 `next` 的 `reviewed_list` 作为 `--list`。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
+- 首组、复杂轮廓或多主体场景，先执行 `submit $task --group 1 --hold`。当组有 `sam31` 提示时两轮均可用 `& $run sam workflow submit $task --group 1 --checkpoint $ctx.Checkpoint --hold`。收到 `key_reference`、`reference_review` 或 `key_review` 时按上节处理并重交，直到返回 `pending`。从 `prepared` 下 `reports[].checks` 按 `source` 对照本组抽查帧的实际蒙版，优先核实交叠边界、漏选和误删，核对 `exclusion_ids`、`empty_regions` 和补切结果。若仅排除线有误，可复制待发布蒙版 ZIP，在副本 `regions.json` 修正 Direct 项，用 `--request` 重交各段，保留原快照。续跑可读 `prepared/check_XXXX/manifest.json`。独立分割和裁切命令用 `next` 的 `reviewed_list` 作为 `--list`。只有怀疑评分依据时才按 `docs/burst-crops.md` 抽查个别原尺寸局部。
 - `pending` 时检查 `pending_group` 及待发布版本。抽查通过或排除导出故障后，用 `& $run workflow publish $task --group 1` 发布，无需再分割和算分。若确需改选区或评分，修正工作稿后重交该组。成功发布前不跳到下一组。
 - 修正已发布组时，含任务完成后，先 `next $task --group N`，再用 `submit $task --group N --replace`，需要抽查仍加 `--hold`。补切后重跑 `next`，使用本次返回的分段编号和帧号。外部请求从 `accepted_requests` 查旧版，按需修改副本再传 `--request`。返工保留基础组号与原分界，生成 `-R1` 或 `-R2-01` 等新目录。保留历史，勿直接改快照或进度，勿重交其他组。
 - 仅当 `ready` 时运行 `& $run workflow finalize $task` 校验和汇总。按最新 `final_groups.json` 中的完整 `group_name` 统计有效组和张数，避免把旧目录算进去。按 `manifest_*.json` 的 `source` 和 `preview` 核对评分图。EXIF 评论用于查看摘要，核对单张完整评分可用 `& $run read_score_metadata <评分图路径>` 读取内嵌 XMP。全尺寸评分图沿用原文件名，转格式时改扩展名，同目录重名时工具会加后缀，交付时提示这些例外。不要改名或根据文件名前缀推断帧号。报告任务路径、评分目录、完成张数、有效组数和缺失项。未完成时说明下一组或待发布组及阻碍。更多边界见 `docs/workflow.md`。

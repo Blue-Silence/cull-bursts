@@ -27,7 +27,7 @@ from .workflow_drafts import read_draft
 from .workflow_exports import (assign_names, check_owner, keep_boundaries, load as _load, publish_folders,
                                recover, replace_json, save as _save, task_lock)
 from .workflow_keys import Located, prepare_keys
-from .workflow_reference import recommend, resolve_masks
+from .workflow_reference import recommend, resolve_masks, review_templates
 
 
 _ANNOTATION_GUIDANCE = (
@@ -35,6 +35,7 @@ _ANNOTATION_GUIDANCE = (
     '裁切框、Direct 选区和排除区。多帧段有稳定特征时，首轮提交逐帧 General、Exclude 和 locate_keys: {"subject":"主体ID"}。'
     "key_reference 每段只推荐主体最锐的一张，默认用它，遮挡或姿态不合适时自行看图另选。"
     "第二轮用 locate_keys.reference_frame_id 指定实际段内帧号（从 1 开始），补 keys 和权重，仅在主参考帧标注待定位的 Key。"
+    "标注与 reference_review 核对必须使用完整预览，禁止再次缩小。逐个核实模板后由 Agent 确认再启动 D。"
     "优先用 frames 按完整 source 分 general、key、exclude 填写 ID 和形状，用本帧预览坐标。"
     "保证精度后优先选参数少的形状，polygon 可用扁平坐标，排除区细画与保留结构的交界。"
     "可复用语义、特征定义、ID 和权重。"
@@ -321,6 +322,7 @@ class Workflow:
     def submit(
         self, group: int, *, requests: list[Path] | None = None, checkpoint: Path | None = None,
         check: bool = False, replace: bool = False, hold: bool = False, confirm_keys: bool = False,
+        approve_reference: list[str] | None = None,
     ) -> dict:
         state = self.status()
         if state["state"] == "pending" and state["pending_group"] != group:
@@ -358,7 +360,7 @@ class Workflow:
         if references:
             self._verify(names)
             return {**state, "state": "key_reference", "group": group, "references": references,
-                    "action": ("逐段打开推荐的 preview。默认采用该帧，关键部位遮挡、缺失或姿态不合适时"
+                    "action": ("逐段打开推荐的完整 preview，标注主参考禁止二次缩小。默认采用该帧，关键部位遮挡、缺失或姿态不合适时"
                                "可自主查看本段其他帧另选。仅在实际主参考帧独立标注待定位的 Direct Key，"
                                "在原草稿补 key_weights、locate_keys.keys 和实际 reference_frame_id，"
                                "保留 General 与 Exclude，按原参数重新 submit。")}
@@ -377,6 +379,19 @@ class Workflow:
                         "请逐张打开本段缩略图，依据各帧独立复核或重标这些部位，禁止从其他帧推算坐标。"
                         "仅在逐帧确认原框准确时可加 --confirm-keys 提交。"
                     )
+        # Stop the entire group before D. Legacy two-endpoint caches have no single reference.
+        checks = []
+        for number, draft in drafts.items():
+            rule = draft.get("locate_keys")
+            if isinstance(rule, dict) and "reference_frame_id" in rule:
+                item = review_templates(work, groups, draft, approve_reference or [])
+                if item:
+                    checks.append({**item, "request": str(requests[number - numbers.start])})
+        if checks:
+            return {**state, "state": "reference_review", "group": group, "reference_reviews": checks,
+                    "action": ("Agent 必须按原预览尺寸打开每张带框图，禁止二次缩小。按 keys 顺序逐项核对 K1、K2 等"
+                               "是否覆盖目标细节，偏移或漏边时修改原草稿并重交看新图。核实无误后由 Agent 在原 submit 命令"
+                               "追加 --approve-reference 后跟已核对的 review_id（空格分隔），无需用户确认。")}
         # Complete localisation across all parts before scoring or creating a pending version.
         locations, reviews = {}, []
         for number, draft in drafts.items():

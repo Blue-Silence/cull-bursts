@@ -1,6 +1,6 @@
 # 005 · 按主体锐度推荐一张主参考帧
 
-[设计索引](../README.md) · [单参考与邻帧重试](004-single-reference.md) · [两轮提交](../../docs/workflow.md#单参考定位与复核)
+[设计索引](../README.md) · [单参考与邻帧重试](004-single-reference.md) · [两轮标注](../../docs/workflow.md#单参考定位与复核)
 
 **状态**　已采用。沿用 D 的单参考和显式段内帧号，调整选帧时机及默认依据。
 
@@ -14,7 +14,7 @@
 
 1. 在 Agent 已补切的每个多帧段，首轮草稿的 `locate_keys` 仅含 `subject`。每张都要有同名 General，按需画 Exclude。[预评分](../../ai_culling/workflow_reference.py)使用指定主体扣除排除区后的全分辨率 [Tenengrad](../sharpness.md#标注-key-前的预评分)。同帧其他主体不影响本次选择。主体漏标或被全部排空时要求修正。
 2. 最高值相同才比较到序列中点的距离，再相同取较早帧。响应只给每个待标段的一张缩略图路径、来源和预评分。尚未执行 D、主体补切、正式排名或发布。单张段无需选择。
-3. 默认采用推荐，若不适合，Agent 自主查看同段其他预览。第二轮按实际主参考图独立标注，显式提交 `reference_frame_id`、`keys` 及权重。完整草稿直接进入 D，显式选区可绕过 D。命中预评分时段级 `key_location.recommendation` 保存建议，`reference` 仍是实际模板来源。评分图和照片元数据沿用实际来源。
+3. 默认采用推荐，若不适合，Agent 自主查看同段其他预览。第二轮按实际主参考图独立标注，显式提交 `reference_frame_id`、`keys` 及权重。完整草稿经[模板核对](006-template-review.md)后进入 D，显式选区可绕过 D。命中预评分时段级 `key_location.recommendation` 保存建议，`reference` 仍是实际模板来源。评分图和照片元数据沿用实际来源。
 4. D 仍从扣除前的主体估计姿态。正式评分读取原始像素，整体锐度仍合并 Key，主体补切使用扣除后的显式 General。两次取样范围可能不同。额外开销包括解码和 Sobel，预评分不测 Reblur 或拉普拉斯方差。
 
 ## 复用与恢复

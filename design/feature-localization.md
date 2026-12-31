@@ -8,6 +8,8 @@
 
 在至少两帧的分段中，先用指定主体扣除 Exclude 后的全分辨率 Tenengrad [推荐一张主参考](decisions/005-reference-prescore.md)。Agent 默认采用推荐，遮挡、反光或姿态不合适时可看同段其他帧自主更换。`reference_frame_id` 是从 1 开始的段内序号。`subject` 指定一个 General ID，`keys` 列出不重复的待定位部位。每个主参考模板为独立 Direct 形状，带真实预览尺寸。多边形可带孔洞。复合并集和独立 SAM Key 可显式标注，不作 D 的主模板。
 
+模板在传播之前经过[主参考带框核对](decisions/006-template-review.md)。几何正确性与图案匹配相似度是两个问题。模板若只包含目标旁的涂装，D 也可能稳定地找到这块涂装。Agent 要在完整尺寸预览上逐项确认每个框覆盖预定细节。
+
 ## 1. 从指定主体估计姿态
 
 [`_pose`](../ai_culling/key_locator.py)读取**扣除 Exclude 之前**的主体。Direct 在预览网格栅格化。SAM 读取蒙版包中已修补的二值图和原片裁切框，将框按轴映射到预览。以下位置均以预览像素为单位。

@@ -13,8 +13,8 @@ from .manifest import Bursts, group_name
 from .previews import (DEFAULT_MAX_SIDE, REVIEW_QUALITY, THUMBNAIL_QUALITY,
                        Preview, encode_preview, load_preview, review_filenames)
 from .rankings import with_rankings
-from .regions import Box, Size, group_regions, prepare_regions
-from .score_labels import REFERENCE, RETRY, draw_scores, ranked_frames, region_color
+from .regions import Box, Size, group_regions, prepare_regions, raster_regions
+from .score_labels import REFERENCE, RETRY, draw_scores, draw_template_labels, ranked_frames, region_color
 from .score_metadata import score_metadata
 
 COLORS = {"general": "#47E5FF", "key": "#FFBD38"}
@@ -33,13 +33,13 @@ def _outlines(mask: Image.Image, box: Box) -> list[list[tuple[int, int]]]:
 
 def _draw_outlines(
     image: Image.Image, oriented_size: Size, records: list[dict], details: dict[str, Image.Image],
-    location: dict | None = None,
+    location: dict | None = None, *, thin: bool = False,
 ) -> None:
     """Project native regions to the actual display size. Draw key regions last."""
     w, h = image.size
     sw, sh = oriented_size
     draw = ImageDraw.Draw(image)
-    line = min(6, max(1, round(max(w, h) / 560)))
+    line = 1 if thin else min(6, max(1, round(max(w, h) / 560)))
     dark = "#101923"
     counters = {"general": 0, "key": 0}
     for record in sorted(records, key=lambda r: r["region_type"] == "key"):
@@ -64,6 +64,16 @@ def _draw_outlines(
             # ImageDraw includes the right and lower edges, whereas our boxes exclude them.
             draw.rectangle((x0 - 1, y0 - 1, x1, y1), outline=dark, width=1)
             draw.rectangle((x0, y0, x1 - 1, y1 - 1), outline=color, width=min(line, x1 - x0, y1 - y0))
+
+
+def draw_template_preview(image: Image.Image, templates: list[dict]) -> None:
+    """Show actual Direct templates on the unscaled D input, before exclusions or propagation."""
+    records, details = raster_regions(templates, image.size)
+    for record in records:
+        if record["clipped"]:
+            raise ValueError(f"主参考模板 {record['region_id']} 超出预览边界")
+    _draw_outlines(image, image.size, records, details, thin=True)
+    draw_template_labels(image, records, COLORS["key"])
 
 
 def _plain_labels(image: Image.Image, records: list[dict]) -> None:
